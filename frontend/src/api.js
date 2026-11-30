@@ -249,9 +249,21 @@ export const api = {
   feriados: {
     list: () => req("GET", "/api/feriados"),
     save: (data) => req("POST", "/api/feriados", data),
-    remove: (date) => req("DELETE", `/api/feriados/${date}`),
-    aulas: (date) => req("GET", `/api/feriados/${date}/aulas`),
-    cancelarAulas: (date, unit) => req("POST", `/api/feriados/${date}/cancelar-aulas`, { unit }),
+    /* `fim` e `unit` são opcionais: com `fim` vale o período inteiro (recesso
+       de fim de ano); `unit` '' é a linha geral, de todas as unidades. */
+    remove: (date, { unit, fim } = {}) => {
+      const q = new URLSearchParams();
+      if (unit !== undefined) q.set("unit", unit || "");
+      if (fim) q.set("fim", fim);
+      return req("DELETE", `/api/feriados/${date}${q.toString() ? `?${q}` : ""}`);
+    },
+    aulas: (date, { unit, fim } = {}) => {
+      const q = new URLSearchParams();
+      if (unit) q.set("unit", unit);
+      if (fim) q.set("fim", fim);
+      return req("GET", `/api/feriados/${date}/aulas${q.toString() ? `?${q}` : ""}`);
+    },
+    cancelarAulas: (date, unit, fim) => req("POST", `/api/feriados/${date}/cancelar-aulas`, { unit, fim }),
     dia: (date, unit) => req("GET", `/api/feriados-dia?date=${encodeURIComponent(date)}&unit=${encodeURIComponent(unit)}`),
     definirAulas: (date, unit, hasClasses) => req("POST", "/api/feriados-dia", { date, unit, hasClasses }),
   },

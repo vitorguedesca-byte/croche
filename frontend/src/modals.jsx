@@ -4306,43 +4306,88 @@ export function ClientForm({ client }) {
   );
 }
 
-/* ================= Aulas marcadas num dia que virou feriado =================
-   Cadastrar o feriado não cancela nada: quem decide é a Inêz, olhando quem
-   seria atingida. O cancelamento em massa NÃO gera crédito de reposição
-   (Vitor, 02/09/2026): a mensalidade já é calculada sobre os dias em que a
-   escola abre, e creditar o feriado pagaria a aluna duas vezes pelo mesmo dia.
+/* ================= Aulas marcadas num dia (ou período) que fechou =================
+   Cadastrar o feriado/recesso não cancela nada: quem decide é a Inêz, olhando
+   quem seria atingida.
+
+   • FERIADO: o cancelamento NÃO gera crédito de reposição (Vitor, 02/09/2026):
+     a mensalidade já é calculada sobre os dias em que a escola abre.
+   • RECESSO: a escola decidiu fechar, então cada aula é compensada como na
+     turma fechada pela escola — crédito garantido para a aula do plano, a
+     reposição devolve o crédito, o presente e a aula extra voltam (Vitor,
+     30/11/2026). Quem decide é o servidor, aula a aula; a tela só mostra.
    A outra saída é fechar aqui e remarcar turma por turma. */
-export function FeriadoAulas({ date, unit, nome, aulas = [] }) {
+export function FeriadoAulas({ date, fim = "", unit = "", nome, aulas = [] }) {
   const { reload } = useStore();
   const { close } = useModal();
   const [busy, setBusy] = useState(false);
+  const [resultado, setResultado] = useState(null);
+  const comRecesso = aulas.filter((b) => b.recesso).length;
+  const quando = fim && fim !== date ? `de ${fmtDateLong(date)} a ${fmtDateLong(fim)}` : fmtDateLong(date);
+  const varios = !!fim && fim !== date;
 
   const cancelarTudo = async () => {
     if (busy) return;
     const ok = await confirmModal({
-      title: "Cancelar as aulas do feriado",
-      message: `${aulas.length} aula(s) de ${fmtDateLong(date)} serão canceladas.\n\n` +
-        "Feriado não gera crédito de reposição: a mensalidade já considera os dias em que a escola abre, " +
-        "então não há aula perdida para repor.",
+      title: comRecesso ? "Cancelar as aulas do recesso" : "Cancelar as aulas do feriado",
+      message: `${aulas.length} aula(s) ${quando}${unit ? ` (${unit})` : ""} serão canceladas.\n\n` +
+        (comRecesso
+          ? `${comRecesso} delas caem em recesso da escola e serão compensadas: a aula do plano vira 1 crédito de reposição ` +
+            "garantido (fora do limite de 2 por mês), reposição devolve o crédito, presente e aula extra voltam." +
+            (comRecesso < aulas.length ? `\n\nAs outras ${aulas.length - comRecesso} caem em feriado e não geram crédito.` : "")
+          : "Feriado não gera crédito de reposição: a mensalidade já considera os dias em que a escola abre, " +
+            "então não há aula perdida para repor."),
       confirmLabel: "Cancelar as aulas",
       tone: "danger",
     });
     if (!ok) return;
     setBusy(true);
     try {
-      const r = await api.feriados.cancelarAulas(date, unit);
+      const r = await api.feriados.cancelarAulas(date, unit, varios ? fim : "");
       await reload();
-      toast(`${r.canceladas} aula(s) cancelada(s). Feriado não gera crédito de reposição.`, "ok");
-      close();
+      const comp = r.creditos?.length || 0;
+      const erros = (r.alunas || []).filter((a) => a.tipo === "erro").length;
+      toast(
+        `${r.canceladas} aula(s) cancelada(s).` +
+          (comRecesso ? ` ${comp} compensada(s) pelo recesso.` : " Feriado não gera crédito de reposição.") +
+          (erros ? ` ${erros} com erro na compensação — confira abaixo.` : ""),
+        erros ? "error" : "ok"
+      );
+      if (comRecesso) setResultado(r.alunas || []);
+      else close();
     } catch (e) {
       toast(e.message || "Não foi possível cancelar.", "error");
     } finally { setBusy(false); }
   };
 
+  if (resultado) {
+    return (
+      <Modal
+        title="Aulas canceladas"
+        subheader={<div className="day-sub">🏖️ <b>{nome}</b> · {quando}{unit ? <> · {unit}</> : null}</div>}
+        footer={<button className="btn" onClick={close}>Fechar</button>}
+      >
+        <p className="help" style={{ marginBottom: ".7rem" }}>
+          O que cada aluna recebeu. Também ficou anotado na ficha de cada uma.
+        </p>
+        <div className="tv-lista">
+          {resultado.map((a) => (
+            <div key={a.bookingId} className="tv-al">
+              <span className="tv-nm">{varios ? `${fmtDate(a.date)} · ` : ""}{a.clientName}</span>
+              <span className="tv-sp">
+                <span className={`badge ${a.tipo === "erro" ? "b-danger" : a.tipo === "nada" ? "b-muted" : "b-ok"}`}>{a.texto}</span>
+              </span>
+            </div>
+          ))}
+        </div>
+      </Modal>
+    );
+  }
+
   return (
     <Modal
-      title="Aulas marcadas neste feriado"
-      subheader={<div className="day-sub">🚫 <b>{nome}</b> · {fmtDateLong(date)}{unit ? <> · {unit}</> : null}</div>}
+      title={comRecesso ? "Aulas marcadas no recesso" : "Aulas marcadas neste feriado"}
+      subheader={<div className="day-sub">{comRecesso ? "🏖️" : "🚫"} <b>{nome}</b> · {quando}{unit ? <> · {unit}</> : null}</div>}
       footer={<>
         <button className="btn ghost" onClick={close}>Deixar como está</button>
         <button data-access="configuracoes:2" className="btn danger" onClick={cancelarTudo} disabled={busy}>
@@ -4351,17 +4396,19 @@ export function FeriadoAulas({ date, unit, nome, aulas = [] }) {
       </>}
     >
       <p className="help" style={{ marginBottom: ".7rem" }}>
-        O dia virou feriado e a escola não abre, mas estas aulas já estavam marcadas.
-        Cancelar aqui limpa a agenda do dia. <b>Nenhuma delas gera crédito de reposição</b> —
-        a mensalidade já considera os dias em que a escola abre.
+        {varios ? "Os dias fecharam" : "O dia fechou"} e a escola não abre, mas estas aulas já estavam marcadas.
+        Cancelar aqui limpa a agenda.{" "}
+        {comRecesso
+          ? <><b>No recesso, cada aula é compensada</b> — a do plano vira crédito de reposição garantido. Em feriado, não.</>
+          : <><b>Nenhuma delas gera crédito de reposição</b> — a mensalidade já considera os dias em que a escola abre.</>}
       </p>
       <div className="tv-lista">
         {aulas.map((b) => (
           <div key={b.id} className="tv-al">
-            <span className="tv-nm">{hhmm(b.time)} · {b.clientName}</span>
+            <span className="tv-nm">{varios ? `${fmtDate(b.date)} · ` : ""}{hhmm(b.time)} · {b.clientName}</span>
             <span className="tv-sp">
               <span className="badge b-muted">📍 {b.unit}</span>
-              <span className="badge b-muted">sem crédito</span>
+              <span className={`badge ${b.recesso ? "b-ok" : "b-muted"}`}>{b.recesso ? "recesso · compensa" : "sem crédito"}</span>
             </span>
           </div>
         ))}

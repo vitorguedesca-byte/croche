@@ -456,10 +456,20 @@ model DataAudit {
    e para o contrário disso: `remove` = neste feriado nacional a escola ABRE. */
 model Holiday {
   id        Int      @id @default(autoincrement())
-  date      String   @unique @db.VarChar(10) // 'YYYY-MM-DD'
+  date      String   @db.VarChar(10) // 'YYYY-MM-DD'
+  /* '' = vale para todas as unidades; senão só para esta (Vitor, 30/11/2026:
+     o recesso de fim de ano pode fechar uma unidade e a outra não). */
+  unit      String   @default("") @db.VarChar(100)
   nome      String   @default("Feriado") @db.VarChar(120)
   remove    Boolean  @default(false) // true = desmarca um feriado nacional
+  /* Recesso = a ESCOLA decidiu fechar. Diferente do feriado (que já está fora
+     da mensalidade), a aula do recesso vira crédito garantido, como na turma
+     fechada pela escola. Ver RECESSO GERA CRÉDITO em regrasAula.js. */
+  recesso   Boolean  @default(false)
   createdAt DateTime @default(now())
+
+  @@unique([date, unit])
+  @@index([date])
 }
 
 /* Exceção decidida na própria agenda. O calendário automático continua sendo

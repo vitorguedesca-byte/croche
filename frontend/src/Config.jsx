@@ -6,21 +6,61 @@ import { ReajusteGeral, FeriadoAulas } from "./modals.jsx";
 import { api } from "./api.js";
 import { WEEKDAYS_PT, DEFAULT_HORARIO, parseHorario, horarioToText, serializeHorario, money, todayISO, fmtDateLong } from "./helpers.js";
 
-/* ===================== FERIADOS: A ESCOLA NÃO ABRE =====================
+/* ===================== FERIADOS E RECESSO: A ESCOLA NÃO ABRE =====================
    O sistema conhece os feriados nacionais e os municipais de cada unidade.
    Aqui se cadastra o que só a escola sabe: um recesso, uma emenda ou um ponto
    facultativo — e o contrário disso, um feriado em que a escola resolve abrir.
 
-   Nada é cancelado ao cadastrar. Se o dia já tem aula marcada, a tela abre a
-   lista e pergunta — é a Inêz quem decide. */
+   Um dia ou um PERÍODO (de/até), para todas as unidades ou só uma (Vitor,
+   30/11/2026: o recesso de fim de ano não se cadastra dia a dia).
+
+   Feriado não gera crédito (02/09/2026: já está fora da mensalidade). RECESSO
+   gera: foi a escola que decidiu fechar, então a aula vira crédito garantido,
+   como na turma fechada pela escola.
+
+   Nada é cancelado ao cadastrar. Se o período já tem aula marcada, a tela abre
+   a lista e pergunta — é a Inêz quem decide. */
+const somaDia = (iso, n) => {
+  const d = new Date(`${iso}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+};
+const ddmm = (d) => `${d.slice(8, 10)}/${d.slice(5, 7)}`;
+
+/* Linhas do calendário: nacional = 1 linha por dia; cadastrado = dias seguidos
+   com o mesmo motivo, unidade e tipo viram UMA linha (21/12 a 03/01). */
+function linhasDoAno(cal, manuais, ano) {
+  const linhas = [];
+  const doAno = Object.keys(cal).filter((d) => d.startsWith(`${ano}-`)).sort();
+  for (const d of doAno) {
+    const mans = manuais.filter((f) => f.date === d && !f.remove);
+    if (!mans.length) linhas.push({ ini: d, fim: d, nome: cal[d], manual: false });
+    for (const f of mans) linhas.push({ ini: d, fim: d, nome: f.nome, unit: f.unit || "", recesso: !!f.recesso, manual: true });
+  }
+  for (const f of manuais.filter((x) => x.remove && x.date.startsWith(`${ano}-`)))
+    linhas.push({ ini: f.date, fim: f.date, nome: f.nome, unit: f.unit || "", abre: true, manual: true });
+  linhas.sort((a, b) => a.ini.localeCompare(b.ini) || (a.unit || "").localeCompare(b.unit || ""));
+  const chave = (l) => [l.manual, l.nome, l.unit, l.recesso, l.abre].join("|");
+  const agrupadas = [];
+  for (const l of linhas) {
+    const ant = l.manual ? [...agrupadas].reverse().find((a) => chave(a) === chave(l)) : null;
+    if (ant && somaDia(ant.fim, 1) === l.ini) ant.fim = l.ini;
+    else agrupadas.push({ ...l });
+  }
+  return agrupadas;
+}
+
 function Feriados() {
-  const { reload } = useStore();
+  const { data, reload } = useStore();
   const { open } = useModal();
+  const unidades = data?.meta?.units || [];
   const [cal, setCal] = useState({});
   const [manuais, setManuais] = useState([]);
   const [date, setDate] = useState("");
+  const [fim, setFim] = useState("");
+  const [unit, setUnit] = useState("");
   const [nome, setNome] = useState("");
-  const [abre, setAbre] = useState(false); // "neste feriado nacional a escola ABRE"
+  const [tipo, setTipo] = useState("feriado"); // feriado | recesso | abre
   const [busy, setBusy] = useState(false);
   const [ano, setAno] = useState(() => Number(todayISO().slice(0, 4)));
 
@@ -33,85 +73,127 @@ function Feriados() {
   };
   useEffect(() => { carregar(); }, []);
 
-  const manualDe = (d) => manuais.find((f) => f.date === d) || null;
-  const doAno = Object.entries(cal)
-    .filter(([d]) => d.startsWith(`${ano}-`))
-    .sort(([a], [b]) => a.localeCompare(b));
-  // As remoções não aparecem no calendário (foram tiradas dele): entram à parte.
-  const aberturas = manuais.filter((f) => f.remove && f.date.startsWith(`${ano}-`));
+  const linhas = linhasDoAno(cal, manuais, ano);
+  const diasSemAula = Object.keys(cal).filter((d) => d.startsWith(`${ano}-`)).length;
+  const periodo = (ini, f) => (f && f !== ini ? `${ddmm(ini)} a ${ddmm(f)}` : ddmm(ini));
 
   const salvar = async () => {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return toast("Escolha a data do feriado.", "error");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return toast("Escolha a data (ou o primeiro dia do período).", "error");
+    if (fim && fim < date) return toast("A data final vem antes da inicial.", "error");
     if (busy) return;
+    const ate = fim && fim !== date ? fim : "";
+    const ondeTxt = unit || "todas as unidades";
+    if (tipo === "recesso") {
+      const ok = await confirmModal({
+        title: "Marcar recesso",
+        message: `${ate ? `De ${fmtDateLong(date)} a ${fmtDateLong(ate)}` : fmtDateLong(date)} · ${ondeTxt}\n\n` +
+          "A escola fica fechada nesses dias. As aulas já marcadas no período podem ser canceladas em seguida — " +
+          "e, por ser recesso da escola, cada aula do plano vira 1 crédito de reposição garantido.",
+        confirmLabel: "Marcar recesso",
+      });
+      if (!ok) return;
+    }
     setBusy(true);
     try {
-      const r = await api.feriados.save({ date, nome, remove: abre });
+      const r = await api.feriados.save({ date, fim: ate, unit, nome, remove: tipo === "abre", recesso: tipo === "recesso" });
       setCal(r.feriados || {});
       await carregar();
-      await reload(); // a agenda passa a mostrar o dia marcado na hora
-      setDate(""); setNome(""); setAbre(false);
-      if (r.aulas?.length) open(<FeriadoAulas date={date} nome={nome || "Feriado"} aulas={r.aulas} />);
-      else toast(abre ? "Dia liberado — a escola abre." : "Feriado cadastrado.", "ok");
+      await reload(); // a agenda passa a mostrar os dias marcados na hora
+      const rotulo = nome || (tipo === "recesso" ? "Recesso" : "Feriado");
+      setDate(""); setFim(""); setNome(""); setTipo("feriado");
+      // O Natal no meio do recesso continua Natal: fica com o próprio nome e não vira crédito
+      if (r.pulados?.length)
+        toast(`${r.pulados.map((p) => `${ddmm(p.date)} (${p.nome})`).join(", ")} já é feriado oficial: continua fechado e não gera crédito.`, "ok");
+      if (r.aulas?.length) open(<FeriadoAulas date={date} fim={ate} unit={unit} nome={rotulo} aulas={r.aulas} />);
+      else toast(tipo === "abre" ? "Dia liberado — a escola abre." : `${tipo === "recesso" ? "Recesso" : "Feriado"} cadastrado${r.dias > 1 ? ` (${r.dias} dias)` : ""}.`, "ok");
     } catch (e) { toast(e.message || "Não foi possível salvar.", "error"); }
     finally { setBusy(false); }
   };
 
-  const remover = async (f) => {
+  const remover = async (l) => {
     const ok = await confirmModal({
       title: "Tirar da lista",
-      message: `${fmtDateLong(f.date)} — ${f.nome}\n\nO dia volta a valer o que o calendário nacional disser.`,
+      message: `${periodo(l.ini, l.fim)} — ${l.nome}${l.unit ? ` (${l.unit})` : ""}\n\nOs dias voltam a valer o que o calendário nacional disser. ` +
+        "Aulas já canceladas e créditos já dados continuam como estão.",
       confirmLabel: "Tirar",
     });
     if (!ok) return;
     try {
-      await api.feriados.remove(f.date);
+      await api.feriados.remove(l.ini, { unit: l.unit || "", fim: l.fim !== l.ini ? l.fim : "" });
       await carregar();
       await reload();
     } catch (e) { toast(e.message || "Não foi possível remover.", "error"); }
   };
 
-  // Reabrir a lista de aulas de um feriado que já está cadastrado
-  const verAulas = async (d, n) => {
+  // Reabrir a lista de aulas de um feriado/período que já está cadastrado
+  const verAulas = async (l) => {
     try {
-      const r = await api.feriados.aulas(d);
-      if (!r.aulas?.length) return toast("Nenhuma aula marcada neste dia. 💚", "ok");
-      open(<FeriadoAulas date={d} nome={n} aulas={r.aulas} />);
+      const f = l.fim !== l.ini ? l.fim : "";
+      const r = await api.feriados.aulas(l.ini, { unit: l.unit || "", fim: f });
+      if (!r.aulas?.length) return toast("Nenhuma aula marcada de hoje em diante neste período. 💚", "ok");
+      open(<FeriadoAulas date={l.ini} fim={f} unit={l.unit || ""} nome={l.nome} aulas={r.aulas} />);
     } catch (e) { toast(e.message || "Não foi possível ler as aulas.", "error"); }
   };
+
+  const botao = tipo === "abre" ? "Liberar estes dias" : tipo === "recesso" ? "Marcar recesso" : "Marcar como feriado";
 
   return (
     <div className="panel cfg-sec">
       <div className="cfg-h">
         <span className="cfg-ic">🚫</span>
         <div>
-          <h2>Feriados</h2>
-          <p>Em feriado não há aula: o dia é bloqueado na agenda, no portal e no WhatsApp.</p>
+          <h2>Feriados e recesso</h2>
+          <p>Em feriado ou recesso não há aula: os dias são bloqueados na agenda, no portal e no WhatsApp.</p>
         </div>
       </div>
 
       <div className="row2">
         <div className="field">
-          <label>Data</label>
+          <label>De</label>
           <input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
         </div>
         <div className="field">
-          <label>Nome</label>
-          <input value={nome} onChange={(e) => setNome(e.target.value)}
-            placeholder={abre ? "ex.: emenda — abrimos normalmente" : "ex.: Aniversário de Ipatinga"} />
+          <label>Até <span className="cfg-count">opcional</span></label>
+          <input type="date" value={fim} min={date || undefined} onChange={(e) => setFim(e.target.value)} />
         </div>
       </div>
-      <label className="hf-toggle" style={{ marginTop: ".2rem" }}>
-        <input type="checkbox" checked={abre} onChange={(e) => setAbre(e.target.checked)} />
-        <span className="hf-day">Ao contrário: neste feriado nacional a escola <b>abre</b></span>
-      </label>
+      <div className="row2">
+        <div className="field">
+          <label>Unidade</label>
+          <select value={unit} onChange={(e) => setUnit(e.target.value)}>
+            <option value="">Todas as unidades</option>
+            {unidades.map((u) => <option key={u} value={u}>{u}</option>)}
+          </select>
+        </div>
+        <div className="field">
+          <label>Motivo</label>
+          <input value={nome} onChange={(e) => setNome(e.target.value)}
+            placeholder={tipo === "abre" ? "ex.: emenda — abrimos normalmente" : tipo === "recesso" ? "ex.: Recesso de fim de ano" : "ex.: Aniversário de Ipatinga"} />
+        </div>
+      </div>
+      <div className="fer-tipos">
+        <label className="hf-toggle">
+          <input type="radio" name="fer-tipo" checked={tipo === "feriado"} onChange={() => setTipo("feriado")} />
+          <span className="hf-day"><b>Feriado</b> — a escola não abre; as aulas <b>não</b> viram crédito</span>
+        </label>
+        <label className="hf-toggle">
+          <input type="radio" name="fer-tipo" checked={tipo === "recesso"} onChange={() => setTipo("recesso")} />
+          <span className="hf-day"><b>Recesso da escola</b> — a escola decidiu fechar; cada aula vira <b>crédito de reposição</b></span>
+        </label>
+        <label className="hf-toggle">
+          <input type="radio" name="fer-tipo" checked={tipo === "abre"} onChange={() => setTipo("abre")} />
+          <span className="hf-day">Ao contrário: neste feriado nacional a escola <b>abre</b></span>
+        </label>
+      </div>
       <div style={{ marginTop: ".7rem" }}>
         <button data-access="configuracoes:2" className="btn sec" type="button" onClick={salvar} disabled={busy}>
-          {busy ? "Salvando…" : abre ? "Liberar este dia" : "Marcar como feriado"}
+          {busy ? "Salvando…" : botao}
         </button>
       </div>
       <div className="help" style={{ marginTop: ".5rem" }}>
         Feriados nacionais e municipais de Ipatinga e Timóteo já vêm prontos por unidade.
         Carnaval é ponto facultativo: cadastre-o aqui quando a escola decidir fechar.
+        Para um dia só, deixe “Até” em branco.
       </div>
 
       <div style={{ marginTop: "1.1rem", borderTop: "1px solid var(--line)", paddingTop: ".9rem" }}>
@@ -119,30 +201,19 @@ function Feriados() {
           Calendário de
           <input type="number" min="2020" max="2100" value={ano} style={{ width: 100 }}
             onChange={(e) => setAno(Number(e.target.value) || ano)} />
-          <span className="cfg-count">{doAno.length} dias sem aula</span>
+          <span className="cfg-count">{diasSemAula} dias sem aula</span>
         </label>
         <div className="fer-lista">
-          {doAno.map(([d, n]) => {
-            const man = manualDe(d);
-            return (
-              <div key={d} className="fer-item">
-                <span className="fer-data">{d.slice(8, 10)}/{d.slice(5, 7)}</span>
-                <span className="fer-nome">{n}</span>
-                <span className="fer-fonte">{man ? "cadastrado" : "nacional"}</span>
-                <button className="btn ghost sm" type="button" onClick={() => verAulas(d, n)}>Ver aulas</button>
-                {man && <button data-access="configuracoes:2" className="btn ghost sm" type="button" onClick={() => remover(man)}>Tirar</button>}
-              </div>
-            );
-          })}
-          {aberturas.map((f) => (
-            <div key={f.date} className="fer-item abre">
-              <span className="fer-data">{f.date.slice(8, 10)}/{f.date.slice(5, 7)}</span>
-              <span className="fer-nome">✅ {f.nome} — a escola abre</span>
-              <span className="fer-fonte">cadastrado</span>
-              <button data-access="configuracoes:2" className="btn ghost sm" type="button" onClick={() => remover(f)}>Tirar</button>
+          {linhas.map((l) => (
+            <div key={`${l.ini}|${l.unit}|${l.nome}|${l.abre ? 1 : 0}`} className={`fer-item${l.abre ? " abre" : ""}${l.recesso ? " recesso" : ""}`}>
+              <span className="fer-data">{periodo(l.ini, l.fim)}</span>
+              <span className="fer-nome">{l.abre ? `✅ ${l.nome} — a escola abre` : l.nome}{l.unit ? ` · ${l.unit}` : ""}</span>
+              <span className="fer-fonte">{!l.manual ? "nacional" : l.recesso ? "recesso · gera crédito" : "cadastrado"}</span>
+              {!l.abre && <button className="btn ghost sm" type="button" onClick={() => verAulas(l)}>Ver aulas</button>}
+              {l.manual && <button data-access="configuracoes:2" className="btn ghost sm" type="button" onClick={() => remover(l)}>Tirar</button>}
             </div>
           ))}
-          {!doAno.length && !aberturas.length && <div className="help">Nenhum feriado neste ano.</div>}
+          {!linhas.length && <div className="help">Nenhum feriado neste ano.</div>}
         </div>
       </div>
     </div>

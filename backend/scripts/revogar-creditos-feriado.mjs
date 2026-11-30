@@ -53,8 +53,11 @@ const main = async () => {
   const calGlobal = calendarioFeriados(anos, manuais);
 
   // Só os não gastos. `usedBookingId` preenchido = crédito que virou aula.
+  /* `porEscola` fica de fora: é o crédito que a ESCOLA deu ao fechar (turma
+     fechada ou RECESSO, desde 30/11/2026). Ele nasce justamente num dia que o
+     calendário marca como fechado, e apagá-lo aqui desfaria a compensação. */
   const creditos = await prisma.makeupCredit.findMany({
-    where: { usedBookingId: null },
+    where: { usedBookingId: null, porEscola: false },
     orderBy: { originDate: "asc" },
   });
 

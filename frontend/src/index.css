@@ -940,6 +940,9 @@
     border:1px solid var(--line);border-radius:10px;background:var(--cream);
   }
   .fer-item.abre{border-style:dashed;opacity:.85}
+  .fer-item.recesso{border-color:var(--green-deep);background:rgba(28,94,51,.06)}
+  .fer-tipos{display:flex;flex-direction:column;gap:.45rem;margin-top:.3rem}
+  .fer-tipos .hf-day{font-size:.86rem}
   .fer-data{font-weight:800;font-size:.85rem;min-width:5.5rem}
   .fer-nome{flex:1;font-size:.86rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .fer-fonte{font-size:.7rem;color:var(--muted);font-weight:700}

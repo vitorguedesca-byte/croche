@@ -100,7 +100,9 @@ export function feriadosMunicipais(ano, unidade) {
 export function calendarioFeriados(anos = [], manuais = [], unidade = "") {
   const cal = {};
   for (const ano of anos) Object.assign(cal, feriadosNacionais(ano), feriadosMunicipais(ano, unidade));
-  for (const f of manuais || []) {
+  // As linhas gerais (unit '') primeiro: a da própria unidade decide por último.
+  const ordem = [...(manuais || [])].sort((a, b) => (a?.unit ? 1 : 0) - (b?.unit ? 1 : 0));
+  for (const f of ordem) {
     const d = String(f?.date || "");
     if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) continue;
     if (f.unit && unidade && f.unit !== unidade) continue;
@@ -121,6 +123,42 @@ export function anosDoCalendario(hoje) {
    `cal` é o mapa devolvido por calendarioFeriados. */
 export const feriadoDe = (cal, date) => (cal || {})[String(date || "")] || "";
 export const ehFeriado = (cal, date) => !!feriadoDe(cal, date);
+
+/* ===================== RECESSO GERA CRÉDITO (Vitor, 30/11/2026) =====================
+   Feriado oficial continua SEM crédito (regra de 02/09/2026, ver regrasAula.js):
+   ele já está fora da mensalidade. O RECESSO é outra coisa — a escola decidiu
+   fechar (fim de ano, uma semana de folga). Aí a aula marcada naquele período
+   vira crédito garantido, igual à turma fechada pela escola
+   (destinoNaTurmaFechada): sem antecedência, sem teto do mês, sem atraso.
+
+   É recesso quando há um dia cadastrado com `recesso` para a unidade (ou para
+   todas, unit = ''). A linha da própria unidade vence a geral: se Timóteo foi
+   cadastrada à parte como "abre", o recesso geral não a fecha.
+
+   `oficiais` = calendário SEM as linhas manuais (nacionais + municipais da
+   unidade). O Natal dentro do recesso de fim de ano continua sendo Natal: não
+   tinha aula de qualquer jeito, então não vira crédito. */
+export function recessoDe(manuais, date, unidade = "", oficiais = {}) {
+  const d = String(date || "");
+  if ((oficiais || {})[d]) return false;
+  const doDia = (manuais || []).filter((f) => f?.date === d && (!f.unit || !unidade || f.unit === unidade));
+  const propria = doDia.find((f) => f.unit && f.unit === unidade);
+  const vale = propria || doDia.find((f) => !f.unit) || null;
+  return !!(vale && vale.recesso && !vale.remove);
+}
+
+/* Datas de `inicio` a `fim`, inclusive. Teto de PERIODO_MAX_DIAS para um erro
+   de digitação (2026 → 2062) não cadastrar décadas de feriado. */
+export const PERIODO_MAX_DIAS = 120;
+export function diasDoPeriodo(inicio, fim) {
+  const re = /^\d{4}-\d{2}-\d{2}$/;
+  if (!re.test(String(inicio || ""))) return [];
+  const ate = re.test(String(fim || "")) ? fim : inicio;
+  if (ate < inicio) return [];
+  const dias = [];
+  for (let d = inicio; d <= ate && dias.length <= PERIODO_MAX_DIAS; d = maisDias(d, 1)) dias.push(d);
+  return dias;
+}
 
 // Mensagem única para todas as recusas — a aluna e a Inêz leem a mesma coisa.
 export const recusaFeriado = (nome, date) =>

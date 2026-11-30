@@ -62,6 +62,9 @@ import {
   calendarioFeriados,
   feriadoDe,
   recusaFeriado,
+  recessoDe,
+  diasDoPeriodo,
+  PERIODO_MAX_DIAS,
 } from "./feriados.js";
 import { padronizarNome } from "./nomes.js";
 import { classificarFicha } from "./classificaFicha.js";
@@ -1273,18 +1276,23 @@ let FERIADOS = {}; // nacionais + manuais globais (compatibilidade)
 let FERIADOS_POR_UNIDADE = {};
 let FERIADOS_BASE_POR_UNIDADE = {};
 let ABERTURAS_FERIADO = [];
+let FERIADOS_MANUAIS = []; // linhas da tabela Holiday — é delas que sai o recesso
+let FERIADOS_OFICIAIS_POR_UNIDADE = {}; // nacionais + municipais, sem nada cadastrado
 async function loadFeriados() {
   const [manuais, aberturas] = await Promise.all([
     prisma.holiday.findMany({ orderBy: { date: "asc" } }),
     prisma.holidayOverride.findMany({ where: { hasClasses: true }, orderBy: { date: "asc" } }),
   ]);
+  FERIADOS_MANUAIS = manuais;
   const anos = anosDoCalendario(todayISO());
   const unidades = SETTINGS.units?.length ? SETTINGS.units : UNITS;
   FERIADOS = calendarioFeriados(anos, manuais);
   FERIADOS_POR_UNIDADE = {};
   FERIADOS_BASE_POR_UNIDADE = {};
   ABERTURAS_FERIADO = aberturas;
+  FERIADOS_OFICIAIS_POR_UNIDADE = {};
   for (const unidade of unidades) {
+    FERIADOS_OFICIAIS_POR_UNIDADE[unidade] = calendarioFeriados(anos, [], unidade);
     const cal = calendarioFeriados(anos, manuais, unidade);
     FERIADOS_BASE_POR_UNIDADE[unidade] = { ...cal };
     for (const a of aberturas) if (a.unit === unidade) delete cal[a.date];
@@ -1294,6 +1302,11 @@ async function loadFeriados() {
 }
 // "Natal" | "" — o nome do feriado naquele dia
 const feriadoNoDia = (date, unit) => feriadoDe(unit ? FERIADOS_POR_UNIDADE[unit] : FERIADOS, date);
+// Recesso = a escola fechou por decisão própria; a aula vira crédito (ver feriados.js).
+// Só vale enquanto o dia está fechado: com "Terá aula" ligado não há o que compensar.
+// Feriado oficial dentro do recesso (o Natal) continua sem crédito.
+const recessoNoDia = (date, unit) =>
+  !!feriadoNoDia(date, unit) && recessoDe(FERIADOS_MANUAIS, date, unit, FERIADOS_OFICIAIS_POR_UNIDADE[unit]);
 /* Recusa pronta para as rotas: devolve true quando já respondeu 409.
    Uso: `if (barrarFeriado(res, date)) return;` */
 function barrarFeriado(res, date, unit) {
@@ -10976,83 +10989,184 @@ app.get("/api/feriados", wrap(async (_req, res) => {
   });
 }));
 
-/* Aulas ATIVAS marcadas numa data — quem seria atingida se o dia virar feriado.
-   Não cancela nada: quem decide é a Inêz, olhando a lista. */
-async function aulasDoDia(date) {
-  return prisma.booking.findMany({
-    where: { date, status: { not: "cancelada" } },
-    orderBy: [{ time: "asc" }, { clientName: "asc" }],
+/* Aulas ATIVAS marcadas num período — quem seria atingida se os dias fecharem.
+   Não cancela nada: quem decide é a Inêz, olhando a lista.
+
+   Só de hoje em diante e sem chamada feita: aula que já aconteceu (ou passou)
+   não se cancela — o histórico não se reescreve, como na turma fechada. Cada
+   aula sai marcada com `recesso` (vai virar crédito) e com `fechado` (o dia
+   está mesmo fechado naquela unidade — com "Terá aula" ligado, não está). */
+async function aulasDoPeriodo(dias, unit = "") {
+  if (!dias.length) return [];
+  const hoje = todayISO();
+  const aulas = await prisma.booking.findMany({
+    where: {
+      date: { in: dias.filter((d) => d >= hoje) },
+      ...(unit ? { unit } : {}),
+      status: { not: "cancelada" },
+    },
+    orderBy: [{ date: "asc" }, { time: "asc" }, { clientName: "asc" }],
   });
+  return aulas
+    .filter((b) => !b.attendance && feriadoNoDia(b.date, b.unit))
+    .map((b) => ({ ...b, recesso: recessoNoDia(b.date, b.unit) }));
 }
 
-/* Cadastrar (ou atualizar) um feriado manual.
-   `remove: true` marca o contrário: neste feriado nacional a escola ABRE.
-   A resposta traz as aulas já marcadas no dia — a tela mostra a lista e
-   pergunta se cancela com crédito. Nada é cancelado aqui. */
+// { dias, erro } a partir de `date` (início) e `fim` (opcional)
+function periodoDoPedido(inicio, fim) {
+  const ini = String(inicio || "").slice(0, 10);
+  const ate = String(fim || "").slice(0, 10) || ini;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(ini)) return { erro: "Data inválida — use AAAA-MM-DD." };
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(ate)) return { erro: "Data final inválida — use AAAA-MM-DD." };
+  if (ate < ini) return { erro: "A data final vem antes da inicial." };
+  const dias = diasDoPeriodo(ini, ate);
+  if (dias.length > PERIODO_MAX_DIAS) return { erro: `Período longo demais — no máximo ${PERIODO_MAX_DIAS} dias de uma vez.` };
+  return { dias };
+}
+
+// '' = todas as unidades; senão tem que ser uma unidade cadastrada
+function unidadeDoPedido(u) {
+  const unit = String(u || "").trim();
+  if (!unit || unit === "Todas") return { unit: "" };
+  const unidades = SETTINGS.units?.length ? SETTINGS.units : UNITS;
+  return unidades.includes(unit) ? { unit } : { erro: "Unidade desconhecida." };
+}
+
+/* Cadastrar (ou atualizar) feriado/recesso manual, de um dia ou de um PERÍODO
+   (Vitor, 30/11/2026: o recesso de fim de ano não se cadastra dia a dia).
+
+   `date` = início, `fim` = último dia (opcional), `unit` = '' para todas.
+   `remove: true` marca o contrário: neste feriado a escola ABRE.
+   `recesso: true` = a escola decidiu fechar — as aulas do período viram
+   crédito garantido quando forem canceladas (ver RECESSO GERA CRÉDITO em
+   feriados.js). Feriado comum continua sem crédito.
+
+   A resposta traz as aulas já marcadas no período — a tela mostra a lista e
+   pergunta se cancela. Nada é cancelado aqui. */
 app.post("/api/feriados", wrap(async (req, res) => {
-  const date = String(req.body?.date || "").slice(0, 10);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return res.status(400).json({ error: "Data inválida — use AAAA-MM-DD." });
+  const p = periodoDoPedido(req.body?.date, req.body?.fim);
+  if (p.erro) return res.status(400).json({ error: p.erro });
+  const u = unidadeDoPedido(req.body?.unit);
+  if (u.erro) return res.status(400).json({ error: u.erro });
   const remove = !!req.body?.remove;
-  const nome = String(req.body?.nome || "").trim().slice(0, 120) || (remove ? "A escola abre" : "Feriado");
-  await prisma.holiday.upsert({
-    where: { date },
-    update: { nome, remove },
-    create: { date, nome, remove },
-  });
+  const recesso = !remove && !!req.body?.recesso;
+  const nome = String(req.body?.nome || "").trim().slice(0, 120) || (remove ? "A escola abre" : recesso ? "Recesso" : "Feriado");
+  /* Num período, o feriado oficial que cai no meio (o Natal no recesso de fim
+     de ano) fica de fora: já está fechado, continua com o próprio nome e não
+     vira crédito. Só pula se for oficial em TODAS as unidades atingidas. */
+  const alvo = u.unit ? [u.unit] : (SETTINGS.units?.length ? SETTINGS.units : UNITS);
+  const oficial = (d) => alvo.every((x) => feriadoDe(FERIADOS_OFICIAIS_POR_UNIDADE[x], d));
+  const gravar = remove || p.dias.length === 1 ? p.dias : p.dias.filter((d) => !oficial(d));
+  const pulados = p.dias.filter((d) => !gravar.includes(d)).map((d) => ({ date: d, nome: feriadoDe(FERIADOS_OFICIAIS_POR_UNIDADE[alvo[0]], d) }));
+  await prisma.$transaction(gravar.map((date) =>
+    prisma.holiday.upsert({
+      where: { date_unit: { date, unit: u.unit } },
+      update: { nome, remove, recesso },
+      create: { date, unit: u.unit, nome, remove, recesso },
+    })
+  ));
   await loadFeriados();
+  console.log(`[feriados] ${p.dias[0]}${p.dias.length > 1 ? ` a ${p.dias.at(-1)}` : ""} (${u.unit || "todas"}): ${remove ? "abre" : recesso ? "recesso" : "feriado"} — ${nome}.`);
   res.json({
     ok: true,
+    dias: gravar.length,
+    pulados,
     feriados: FERIADOS,
     // só faz sentido avisar quando o dia VIROU feriado
-    aulas: remove ? [] : await aulasDoDia(date),
+    aulas: remove ? [] : await aulasDoPeriodo(p.dias, u.unit),
   });
 }));
 
-// Tirar da lista manual (o dia volta a valer o que o calendário nacional disser)
+/* Tirar da lista manual (o dia volta a valer o que o calendário nacional disser).
+   `?unit=` tira só a linha daquela unidade ('' = a linha geral); sem o
+   parâmetro, tira todas as linhas da data (compatível com a tela antiga).
+   `?fim=` tira o período inteiro. Créditos já dados continuam — a aula foi
+   cancelada e não volta sozinha. */
 app.delete("/api/feriados/:date", wrap(async (req, res) => {
-  const date = String(req.params.date || "").slice(0, 10);
-  await prisma.holiday.deleteMany({ where: { date } });
+  const p = periodoDoPedido(req.params.date, req.query?.fim);
+  if (p.erro) return res.status(400).json({ error: p.erro });
+  const porUnidade = req.query?.unit !== undefined ? { unit: String(req.query.unit || "") } : {};
+  const r = await prisma.holiday.deleteMany({ where: { date: { in: p.dias }, ...porUnidade } });
   await loadFeriados();
-  res.json({ ok: true, feriados: FERIADOS });
+  res.json({ ok: true, removidos: r.count, feriados: FERIADOS });
 }));
 
-// As aulas que ainda estão marcadas num feriado (para a tela reabrir o aviso)
+// As aulas que ainda estão marcadas num feriado/período (para a tela reabrir o aviso)
 app.get("/api/feriados/:date/aulas", wrap(async (req, res) => {
-  res.json({ aulas: await aulasDoDia(String(req.params.date || "").slice(0, 10)) });
+  const p = periodoDoPedido(req.params.date, req.query?.fim);
+  if (p.erro) return res.status(400).json({ error: p.erro });
+  const u = unidadeDoPedido(req.query?.unit);
+  if (u.erro) return res.status(400).json({ error: u.erro });
+  res.json({ aulas: await aulasDoPeriodo(p.dias, u.unit) });
 }));
 
-/* Cancelar as aulas de um feriado. SEM crédito de reposição — Vitor, 02/09/2026.
+/* Cancelar as aulas de um feriado ou de um período fechado.
 
-   Esta rota fazia o contrário até esta data: gerava um crédito por mensalista,
-   com o argumento de que feriado é decisão da escola e ninguém deveria perder
-   aula. A regra foi invertida. O que a aluna contrata é a grade da escola, e a
-   grade não tem aula em feriado: a mensalidade já é calculada sobre os dias em
-   que a porta abre. Creditar o feriado pagaria a aluna duas vezes pelo mesmo
-   dia — uma no preço, outra na reposição.
+   FERIADO: cancela SEM crédito de reposição — Vitor, 02/09/2026. O que a aluna
+   contrata é a grade da escola, e a grade não tem aula em feriado: a
+   mensalidade já é calculada sobre os dias em que a porta abre. Creditar o
+   feriado pagaria a aluna duas vezes pelo mesmo dia.
 
-   Continua cancelando as aulas: a agenda do feriado tem que ficar limpa, e o
-   motivo escrito na reserva é o que explica o cancelamento para quem olhar o
-   histórico depois. */
+   RECESSO: cancela COM compensação — Vitor, 30/11/2026. Foi a escola que
+   fechou, então cada aluna recebe o que receberia se a turma fosse fechada
+   pela escola (compensarAluna / destinoNaTurmaFechada): crédito garantido
+   para a aula do plano, a reposição devolve o crédito gasto, o presente volta,
+   a aula extra volta.
+
+   A decisão é aula a aula, pelo dia e pela unidade DELA: num período que mistura
+   Natal (feriado) e recesso, o Natal sai sem crédito e o resto com. */
 app.post("/api/feriados/:date/cancelar-aulas", wrap(async (req, res) => {
-  const date = String(req.params.date || "").slice(0, 10);
-  const unit = String(req.body?.unit || "");
-  const nome = feriadoNoDia(date, unit);
-  if (!nome) return res.status(409).json({ error: "Este dia não está marcado como feriado." });
-  const aulas = await prisma.booking.findMany({
-    where: { date, ...(unit ? { unit } : {}), status: { not: "cancelada" } },
-    orderBy: [{ time: "asc" }, { clientName: "asc" }],
-  });
-  const canceladas = [];
-  for (const b of aulas) {
-    await prisma.booking.update({
-      where: { id: b.id },
-      data: { status: "cancelada", absenceReason: `Feriado: ${nome} — a escola não abre.` },
-    });
-    canceladas.push(b.id);
+  const p = periodoDoPedido(req.params.date, req.body?.fim);
+  if (p.erro) return res.status(400).json({ error: p.erro });
+  const u = unidadeDoPedido(req.body?.unit);
+  if (u.erro) return res.status(400).json({ error: u.erro });
+  const aulas = await aulasDoPeriodo(p.dias, u.unit);
+  if (!aulas.length) {
+    if (p.dias.length === 1 && !feriadoNoDia(p.dias[0], u.unit))
+      return res.status(409).json({ error: "Este dia não está marcado como feriado." });
+    return res.json({ ok: true, canceladas: 0, creditos: [], alunas: [] });
   }
-  // `creditos: []` continua na resposta para não quebrar telas antigas que
-  // contam o tamanho da lista. Hoje ela é sempre vazia, por regra.
-  res.json({ ok: true, feriado: nome, canceladas: canceladas.length, creditos: [] });
+
+  const quem = (req.admin?.nome || req.admin?.username || "a escola").slice(0, 60);
+  const hoje = todayISO();
+  const nomes = [...new Set(aulas.map((b) => b.clientName))];
+  const fichas = nomes.length ? await prisma.client.findMany({ where: { name: { in: nomes } } }) : [];
+  const alunas = [];
+  for (const b of aulas) {
+    const nome = feriadoNoDia(b.date, b.unit);
+    const recesso = recessoNoDia(b.date, b.unit);
+    // updateMany com o status na condição: duas abas clicando juntas não compensam duas vezes
+    const r0 = await prisma.booking.updateMany({
+      where: { id: b.id, status: { not: "cancelada" } },
+      data: {
+        status: "cancelada",
+        holdUntil: null,
+        absenceReason: (recesso
+          ? `Recesso da escola: ${nome} — a aula foi compensada.`
+          : `Feriado: ${nome} — a escola não abre.`).slice(0, 500),
+      },
+    });
+    if (!r0.count) continue;
+    await fecharPixDasReservas([b], recesso ? "recesso da escola" : "feriado");
+    if (!recesso) {
+      alunas.push({ bookingId: b.id, clientName: b.clientName, date: b.date, unit: b.unit, recesso: false, tipo: "nada", texto: "feriado — sem crédito" });
+      continue;
+    }
+    const client = fichas.find((c) => c.name === b.clientName) || null;
+    let r;
+    try {
+      r = await compensarAluna(client, b, { date: b.date, time: b.time, unit: b.unit }, quem);
+    } catch (e) {
+      console.error(`[recesso] ${b.clientName}: aula de ${b.date} cancelada, mas a compensação falhou: ${e.message}`);
+      r = { tipo: "erro", texto: "aula cancelada, mas não consegui registrar o crédito — confira na ficha" };
+    }
+    if (client && r.tipo !== "erro")
+      await anotarNaFicha(client.id, `🏖️ ${fmtDiaBR(hoje)}: recesso da escola (${nome}) — aula de ${fmtTurma(b)} cancelada por ${quem}; ${r.texto}.`);
+    alunas.push({ bookingId: b.id, clientId: client?.id || null, clientName: b.clientName, date: b.date, unit: b.unit, recesso: true, ...r });
+  }
+  const creditos = alunas.filter((a) => a.recesso && a.tipo !== "nada" && a.tipo !== "erro");
+  console.log(`[feriados] ${p.dias[0]}${p.dias.length > 1 ? ` a ${p.dias.at(-1)}` : ""}: ${alunas.length} aula(s) cancelada(s), ${creditos.length} compensada(s), por ${quem}.`);
+  res.json({ ok: true, canceladas: alunas.length, creditos, alunas });
 }));
 
 /* ---------- SETTINGS ---------- */

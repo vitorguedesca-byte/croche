@@ -7,7 +7,7 @@
 // desses anos, conferidas fora do sistema.
 import {
   domingoDePascoa, feriadosNacionais, feriadosMunicipais, calendarioFeriados,
-  anosDoCalendario, feriadoDe, ehFeriado,
+  anosDoCalendario, feriadoDe, ehFeriado, recessoDe, diasDoPeriodo, PERIODO_MAX_DIAS,
 } from "./src/feriados.js";
 
 let falhas = 0;
@@ -64,6 +64,31 @@ ok(anos.includes(2027) && anos.includes(2026), "inclui o ano seguinte");
 const cal2 = calendarioFeriados(anosDoCalendario("2026-12-30"), [], "Ipatinga");
 ok(ehFeriado(cal2, "2027-01-01") === true, "1º de janeiro do ano que vem já é feriado");
 ok(ehFeriado(cal2, "2027-03-26") === true, "Sexta-feira da Paixão de 2027 também");
+
+/* Recesso: a escola fecha por decisão própria, e a aula vira crédito. */
+console.log("\n— recesso por período e unidade —");
+const dias = diasDoPeriodo("2026-12-21", "2027-01-03");
+ok(dias.length === 14 && dias[0] === "2026-12-21" && dias.at(-1) === "2027-01-03", "período atravessa a virada do ano, inclusive");
+ok(diasDoPeriodo("2026-12-21").length === 1, "sem data final = um dia só");
+ok(diasDoPeriodo("2026-12-21", "2026-12-20").length === 0, "fim antes do início = nada");
+ok(diasDoPeriodo("2026-01-01", "2062-01-01").length === PERIODO_MAX_DIAS + 1, "período absurdo para no teto (a rota recusa)");
+const rec = [
+  { date: "2026-12-22", unit: "", nome: "Recesso", recesso: true },
+  { date: "2026-12-23", unit: "Ipatinga", nome: "Recesso", recesso: true },
+  { date: "2026-12-24", unit: "", nome: "Recesso", recesso: true },
+  { date: "2026-12-24", unit: "Timóteo", nome: "Emenda", recesso: false },
+  { date: "2026-12-26", unit: "", nome: "Ponto facultativo", recesso: false },
+];
+ok(recessoDe(rec, "2026-12-22", "Ipatinga") && recessoDe(rec, "2026-12-22", "Timóteo"), "recesso geral vale para as duas unidades");
+ok(recessoDe(rec, "2026-12-23", "Ipatinga") && !recessoDe(rec, "2026-12-23", "Timóteo"), "recesso de Ipatinga não alcança Timóteo");
+ok(recessoDe(rec, "2026-12-24", "Ipatinga") && !recessoDe(rec, "2026-12-24", "Timóteo"), "linha da própria unidade vence a geral");
+ok(!recessoDe(rec, "2026-12-26", "Ipatinga"), "feriado cadastrado sem recesso não gera crédito");
+const oficiaisIpa = calendarioFeriados([2026], [], "Ipatinga");
+const natal = [{ date: "2026-12-25", unit: "", nome: "Recesso", recesso: true }];
+ok(!recessoDe(natal, "2026-12-25", "Ipatinga", oficiaisIpa), "Natal dentro do recesso continua feriado: sem crédito");
+ok(recessoDe(rec, "2026-12-22", "Ipatinga", oficiaisIpa), "dia comum do recesso continua gerando crédito");
+const calRec = calendarioFeriados([2026], rec, "Timóteo");
+ok(!calRec["2026-12-23"] && calRec["2026-12-22"] === "Recesso", "calendário de Timóteo: fecha no geral, abre no de Ipatinga");
 
 console.log(falhas ? `\n${falhas} FALHA(S)` : "\nTodos os casos passaram.");
 process.exit(falhas ? 1 : 0);
