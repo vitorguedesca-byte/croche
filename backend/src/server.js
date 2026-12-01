@@ -4694,8 +4694,8 @@ async function gravarPacote(client, v, { gerarAgora = false, uso = null } = {}) 
   const paga = invs.find((i) => i.status === "pago");
   if (paga) throw erroVoucher(`A mensalidade de ${nomeMes(paga.competencia)} já está paga, então o pacote não pode ser aplicado. Fale com a gente no WhatsApp. 💚`);
   /* Mês coberto já gerado e em aberto: ficaria pendente em R$ 0 até o pacote
-     ser pago. Não acontece no uso normal (o pacote começa depois do fim da
-     campanha); se acontecer, a escola resolve na ficha. */
+     ser pago. Não acontece no uso normal (a campanha acaba no máximo no 1º mês
+     do pacote, o da cobrança); se acontecer, a escola resolve na ficha. */
   const gerada = invs.find((i) => i.competencia !== pac.cobranca);
   if (gerada) throw erroVoucher(`A mensalidade de ${nomeMes(gerada.competencia)} já foi gerada, então o pacote não pode ser aplicado sozinho. Fale com a gente no WhatsApp. 💚`);
 

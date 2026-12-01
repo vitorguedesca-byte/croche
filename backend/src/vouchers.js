@@ -220,10 +220,9 @@ export function motivoRecusa(v, { hoje, usados = 0, contexto, freq = null, unida
   // aula de presente e prêmio valem em qualquer lugar onde o código é aceito
   const extraOuPremio = !!v.premio || aulasDe(v) > 0;
   const pacote = temPacote(v);
-  /* O pacote só se vende ANTES de começar: no 1º mês dele a mensalidade (ou a
-     matrícula) já está correndo pelo valor de sempre, e o "mês grátis" viraria
-     mês pago de novo. */
-  if (pacote && contexto !== "avulsa" && String(hoje || "").slice(0, 7) >= v.pacoteInicio)
+  /* O pacote se vende até o fim do 1º mês dele (ver limparCampanha). Depois,
+     o "mês grátis" já teria sido cobrado pelo valor de sempre. */
+  if (pacote && contexto !== "avulsa" && String(hoje || "").slice(0, 7) > v.pacoteInicio)
     return "O pacote desta promoção já começou — fale com a gente no WhatsApp. 💚";
   if (contexto === "avulsa") {
     if (!v.aulaExperimental && !extraOuPremio)
@@ -335,12 +334,15 @@ export function limparCampanha(body, { hoje } = {}) {
   const fim = b.fim ? String(b.fim).slice(0, 10) : null;
   if (!dataOk(inicio) || !dataOk(fim)) return { erro: "Data inválida." };
   if (inicio && fim && fim < inicio) return { erro: "A data de fim é antes da data de início." };
-  /* O pacote precisa começar DEPOIS do último dia de uso do código: quem usa o
-     código no mês em que o pacote já começou teria esse mês cobrado normalmente
-     (a matrícula paga o mês corrente) e ganharia os meses cobertos sem pagar. */
-  if (temPac && !fim) return { erro: "Com pacote, a campanha precisa de uma data final (o pacote começa no mês seguinte a ela, ou depois)." };
-  if (temPac && fim.slice(0, 7) >= pacoteInicio)
-    return { erro: "O pacote precisa começar num mês DEPOIS do fim da campanha." };
+  /* A campanha pode durar até o último dia do 1º MÊS do pacote — é o que deixa
+     prorrogar o PACOTEVERAO por dezembro adentro mantendo "dezembro grátis"
+     (Vitor, 01/12/2026). Dentro desse mês nada se perde: quem já estuda tem a
+     mensalidade dele em aberto trocada pelo Pix do pacote (já paga, o código é
+     recusado em gravarPacote) e a aluna nova paga o pacote na matrícula, que
+     cobre o mês de entrada. Passado o 1º mês, o mês grátis viraria mês pago. */
+  if (temPac && !fim) return { erro: "Com pacote, a campanha precisa de uma data final (no máximo o último dia do 1º mês do pacote)." };
+  if (temPac && fim.slice(0, 7) > pacoteInicio)
+    return { erro: `A campanha pode ir no máximo até o fim de ${nomeMes(pacoteInicio)}, o 1º mês do pacote.` };
   // O Pix do pacote morre no fim da campanha: um prazo depois dele não existe.
   if (pacoteVenceEm && pacoteVenceEm > fim)
     return { erro: `O pacote precisa ser pago até o fim da campanha (${fmtBR(fim)}).` };

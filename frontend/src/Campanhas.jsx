@@ -262,8 +262,8 @@ export function CampanhaForm({ campanha }) {
     if (!ben.length) return toast.error("Ligue pelo menos um benefício.");
     if (form.temPacote) {
       if (!form.pacoteInicio) return toast.error("Escolha o mês em que o pacote começa.");
-      if (!form.fim) return toast.error("Com pacote, preencha \"Vale até\": o pacote começa no mês seguinte ao fim da campanha (ou depois).");
-      if (form.fim.slice(0, 7) >= form.pacoteInicio) return toast.error("O pacote precisa começar num mês depois do fim da campanha.");
+      if (!form.fim) return toast.error("Com pacote, preencha \"Vale até\": no máximo o último dia do 1º mês do pacote.");
+      if (form.fim.slice(0, 7) > form.pacoteInicio) return toast.error("A campanha pode ir no máximo até o fim do 1º mês do pacote.");
       if (form.temDesconto) return toast.error("O pacote e o desconto na mensalidade não podem ser usados juntos.");
       if (form.pacotePrazo === "data" && !form.pacoteVenceEm) return toast.error("Escolha até que dia o pacote pode ser pago.");
       if (form.pacotePrazo === "data" && form.pacoteVenceEm > form.fim)
