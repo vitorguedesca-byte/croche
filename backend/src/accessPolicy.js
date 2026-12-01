@@ -54,7 +54,7 @@ export function requirement(method, path) {
   if (/^\/api\/(settings|feriados)(\/|-|$)/.test(path)) return [["configuracoes", level]];
   if (path.startsWith("/api/testimonials")) return [["depoimentos", level]];
   if (/^\/api\/(slots|bookings|agenda|waitlist)(\/|$)/.test(path) || /^\/api\/clients\/\d+\/(batch-book|batch-unbook|makeup-book|extra-book|presente-book)$/.test(path)) return [["agenda", level]];
-  if (/^\/api\/(clients|presentes|makeup)(\/|$)/.test(path)) return [["alunos", level]];
+  if (/^\/api\/(clients|presentes|makeup|madrinhas)(\/|$)/.test(path)) return [["alunos", level]];
   return [["admin", 2]]; // rotas novas exigem Admin até terem classificação explícita
 }
 export function allowed(user, method, path) {

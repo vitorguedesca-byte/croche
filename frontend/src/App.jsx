@@ -11,6 +11,7 @@ import { SlotForm, BookingForm, ClientForm } from "./modals.jsx";
 import ClienteApp from "./ClienteApp.jsx";
 import Config from "./Config.jsx";
 import Disparo from "./Disparo.jsx";
+import Madrinhas from "./Madrinhas.jsx";
 import Campanhas, { CampanhaForm } from "./Campanhas.jsx";
 import Funil, { LeadForm } from "./Funil.jsx";
 import { exportBookingsCsv } from "./exports.js";
@@ -48,6 +49,7 @@ const NAV = [
   { view: "funil", ic: "🎯", label: "Funil de leads" },
   { view: "rel-contatos", ic: "📋", label: "Relatório de Alunos e Leads" },
   { view: "aniversariantes", ic: "🎂", label: "Aniversariantes" },
+  { view: "madrinhas", ic: "🌟", label: "Madrinhas de turma" },
   { view: "disparo", ic: "📣", label: "Disparo WhatsApp" },
   { sep: "Financeiro" },
   { view: "financeiro", ic: "💰", label: "Financeiro" },
@@ -70,6 +72,7 @@ const TITLES = {
   funil:        ["Funil de leads", "Do primeiro contato até a matrícula — com quem falar e de onde vêm as alunas"],
   "rel-contatos": ["Relatório de Alunos e Leads", "Alunos ativos, ex-alunos e leads em todas as etapas — com extração em Excel"],
   aniversariantes: ["Aniversariantes", "Quem faz aniversário na semana e no mês"],
+  madrinhas:    ["Madrinhas de turma", "Quem é madrinha e o presente de 1 aula que cada uma ganha por mês"],
   disparo:      ["Disparo WhatsApp", "Mensagem para várias alunas de uma vez, pelo WhatsApp oficial"],
   financeiro:   ["Financeiro",    "Mensalidades, cobranças e fluxo de caixa"],
   mensalistas:  ["Financeiro",    "Mensalidades, cobranças e fluxo de caixa"],
@@ -192,6 +195,7 @@ export default function App() {
     clientes: Clientes,
     funil: Funil,
     aniversariantes: Aniversariantes,
+    madrinhas: Madrinhas,
     disparo: Disparo,
     financeiro: Financeiro,
     mensalistas: Financeiro,
