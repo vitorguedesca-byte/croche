@@ -1309,6 +1309,10 @@ const feriadoNoDia = (date, unit) => feriadoDe(unit ? FERIADOS_POR_UNIDADE[unit]
 // Feriado oficial dentro do recesso (o Natal) continua sem crédito.
 const recessoNoDia = (date, unit) =>
   !!feriadoNoDia(date, unit) && recessoDe(FERIADOS_MANUAIS, date, unit, FERIADOS_OFICIAIS_POR_UNIDADE[unit]);
+/* Reativar a aluna ou desfazer a exclusão recria as aulas guardadas. As que
+   caem num dia que entrou em feriado ou recesso depois não voltam: o histórico
+   (já passou, ou teve chamada) volta igual; aula futura em dia fechado, não. */
+const fechadoParaRestaurar = (b) => !b?.attendance && String(b?.date || "") >= todayISO() && !!feriadoNoDia(b.date, b.unit);
 /* Recusa pronta para as rotas: devolve true quando já respondeu 409.
    Uso: `if (barrarFeriado(res, date)) return;` */
 function barrarFeriado(res, date, unit) {
@@ -9585,6 +9589,9 @@ async function handleWaMessage(msg) {
     const slot = conv.slotId ? await prisma.slot.findUnique({ where: { id: conv.slotId } }) : null;
     if (!slot) return telaUnidade("Esse horário expirou. ");
     if (turmaFechada(slot)) return telaHorarios(slot.unit, "Essa turma foi cancelada pela escola. 😔 ");
+    // O recesso pode ter sido marcado no meio da conversa: confere de novo na hora de fechar
+    if (feriadoNoDia(slot.date, slot.unit))
+      return telaHorarios(slot.unit, `${fmtDiaBR(slot.date)} a escola não abre (${feriadoNoDia(slot.date, slot.unit)}). 😔 `);
     if ((await occupancy(slot.id)) >= (slot.capacity || 1))
       return telaHorarios(slot.unit, "Esse horário lotou enquanto conversávamos. 😔 ");
 
@@ -10433,6 +10440,7 @@ async function reativarAlunaComManutencao(clientId) {
 
   if (backup && Array.isArray(backup.bookings) && backup.bookings.length > 0) {
     for (const b of backup.bookings) {
+      if (fechadoParaRestaurar(b)) continue;
       let targetSlotId = b.slotId;
       const slotExiste = await prisma.slot.findUnique({ where: { id: targetSlotId } });
       if (!slotExiste) {
@@ -10529,6 +10537,7 @@ async function reverterUltimoUndo() {
     let aulasRestauradas = 0;
     if (Array.isArray(action.bookings)) {
       for (const b of action.bookings) {
+        if (fechadoParaRestaurar(b)) continue;
         let targetSlotId = b.slotId;
         const slotExiste = await prisma.slot.findUnique({ where: { id: targetSlotId } });
         if (!slotExiste) {
