@@ -160,6 +160,26 @@ export function diasDoPeriodo(inicio, fim) {
   return dias;
 }
 
+/* ============ A VALIDADE DO RECESSO CONTA DA VOLTA (Vitor, 01/12/2026) ============
+   O crédito do recesso valia até o fim do mês seguinte ao da AULA, e o presente
+   30 dias da aula. No recesso de fim de ano isso comia o prazo: aula de 22/12,
+   recesso até 20/01 → crédito até 31/01, só uns 10 dias de aula para usar, e o
+   presente vencia ainda dentro do recesso. Agora a validade conta do dia em que
+   a escola volta a abrir — como se a aula fosse nesse dia.
+
+   `cal` é o calendário da unidade já com aberturas ("Terá aula") aplicadas. O
+   Natal e o Ano Novo no meio do recesso contam como fechados: o recesso não
+   "termina" em 24/12 só porque o 25 é feriado oficial e não recesso. */
+export function retornoDoRecesso(cal, date) {
+  let d = String(date || "");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return d;
+  for (let i = 0; i <= PERIODO_MAX_DIAS + 1; i++) {
+    d = maisDias(d, 1);
+    if (!ehFeriado(cal, d)) return d;
+  }
+  return d;
+}
+
 // Mensagem única para todas as recusas — a aluna e a Inêz leem a mesma coisa.
 export const recusaFeriado = (nome, date) =>
   `${diaBR(date)} é feriado (${nome}) e a escola não abre. Escolha outro dia. 💚`;

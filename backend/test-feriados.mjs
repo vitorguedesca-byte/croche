@@ -7,7 +7,7 @@
 // desses anos, conferidas fora do sistema.
 import {
   domingoDePascoa, feriadosNacionais, feriadosMunicipais, calendarioFeriados,
-  anosDoCalendario, feriadoDe, ehFeriado, recessoDe, diasDoPeriodo, PERIODO_MAX_DIAS,
+  anosDoCalendario, feriadoDe, ehFeriado, recessoDe, diasDoPeriodo, PERIODO_MAX_DIAS, retornoDoRecesso,
 } from "./src/feriados.js";
 
 let falhas = 0;
@@ -89,6 +89,17 @@ ok(!recessoDe(natal, "2026-12-25", "Ipatinga", oficiaisIpa), "Natal dentro do re
 ok(recessoDe(rec, "2026-12-22", "Ipatinga", oficiaisIpa), "dia comum do recesso continua gerando crédito");
 const calRec = calendarioFeriados([2026], rec, "Timóteo");
 ok(!calRec["2026-12-23"] && calRec["2026-12-22"] === "Recesso", "calendário de Timóteo: fecha no geral, abre no de Ipatinga");
+
+// A validade do recesso conta da volta (01/12/2026)
+const fimDeAno = diasDoPeriodo("2026-12-21", "2027-01-20")
+  .filter((d) => d !== "2026-12-25" && d !== "2027-01-01")
+  .map((date) => ({ date, unit: "", nome: "Recesso", recesso: true }));
+const calFim = calendarioFeriados([2026, 2027], fimDeAno, "Ipatinga");
+ok(retornoDoRecesso(calFim, "2026-12-22") === "2027-01-21", "aula de 22/12: a escola volta em 21/01");
+ok(retornoDoRecesso(calFim, "2026-12-24") === "2027-01-21", "Natal no meio não encerra o recesso");
+ok(retornoDoRecesso(calFim, "2027-01-20") === "2027-01-21", "último dia do recesso: volta no dia seguinte");
+const umDia = calendarioFeriados([2026], [{ date: "2026-10-16", unit: "", nome: "Folga", recesso: true }], "Ipatinga");
+ok(retornoDoRecesso(umDia, "2026-10-16") === "2026-10-17", "recesso de um dia: volta no dia seguinte");
 
 console.log(falhas ? `\n${falhas} FALHA(S)` : "\nTodos os casos passaram.");
 process.exit(falhas ? 1 : 0);

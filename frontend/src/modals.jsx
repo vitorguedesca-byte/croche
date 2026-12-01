@@ -4333,7 +4333,8 @@ export function FeriadoAulas({ date, fim = "", unit = "", nome, aulas = [] }) {
       message: `${aulas.length} aula(s) ${quando}${unit ? ` (${unit})` : ""} serão canceladas.\n\n` +
         (comRecesso
           ? `${comRecesso} delas caem em recesso da escola e serão compensadas: a aula do plano vira 1 crédito de reposição ` +
-            "garantido (fora do limite de 2 por mês), reposição devolve o crédito, presente e aula extra voltam." +
+            "garantido (fora do limite de 2 por mês), reposição devolve o crédito, presente e aula extra voltam. " +
+            "A validade conta do dia em que a escola volta a abrir, não da aula." +
             (comRecesso < aulas.length ? `\n\nAs outras ${aulas.length - comRecesso} caem em feriado e não geram crédito.` : "")
           : "Feriado não gera crédito de reposição: a mensalidade já considera os dias em que a escola abre, " +
             "então não há aula perdida para repor."),
@@ -4399,7 +4400,7 @@ export function FeriadoAulas({ date, fim = "", unit = "", nome, aulas = [] }) {
         {varios ? "Os dias fecharam" : "O dia fechou"} e a escola não abre, mas estas aulas já estavam marcadas.
         Cancelar aqui limpa a agenda.{" "}
         {comRecesso
-          ? <><b>No recesso, cada aula é compensada</b> — a do plano vira crédito de reposição garantido. Em feriado, não.</>
+          ? <><b>No recesso, cada aula é compensada</b> — a do plano vira crédito de reposição garantido, com validade contada da volta do recesso. Em feriado, não.</>
           : <><b>Nenhuma delas gera crédito de reposição</b> — a mensalidade já considera os dias em que a escola abre.</>}
       </p>
       <div className="tv-lista">

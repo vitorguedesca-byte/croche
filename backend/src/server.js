@@ -63,6 +63,7 @@ import {
   feriadoDe,
   recusaFeriado,
   recessoDe,
+  retornoDoRecesso,
   diasDoPeriodo,
   PERIODO_MAX_DIAS,
 } from "./feriados.js";
@@ -2081,13 +2082,15 @@ app.delete(
 const fmtTurma = (s) => `${fmtDiaBR(s.date)} às ${hhmm(s.time)} (${s.unit})`;
 
 // Crédito que nasce sem olhar regra nenhuma: a escola tirou a aula.
-async function creditoDaEscola(client, b) {
+// `desde`: data que conta para a validade — a da aula, ou a volta do recesso.
+async function creditoDaEscola(client, b, desde = b.date) {
   const competencia = b.date.slice(0, 7);
+  const base = desde > b.date ? desde : b.date;
   return prisma.makeupCredit.create({
     data: {
       clientId: client.id,
       competencia,
-      expiresOn: fimDoMesSeguinte(competencia),
+      expiresOn: fimDoMesSeguinte(base.slice(0, 7)),
       originBookingId: b.id,
       originDate: b.date,
       originTime: hhmm(b.time) || String(b.time || "").slice(0, 5),
@@ -2098,23 +2101,28 @@ async function creditoDaEscola(client, b) {
 
 // O que de fato foi gravado para UMA aluna. Cada degrau cai no seguinte quando
 // o que ela tinha não existe mais (crédito vencido, passe fora do banco).
-async function compensarAluna(client, b, slot, quem) {
+// `validadeDesde` (só o recesso usa): a validade conta desse dia, não da aula,
+// e o crédito ou presente que VOLTA também ganha pelo menos esse prazo.
+async function compensarAluna(client, b, slot, quem, { validadeDesde = "", motivo = "" } = {}) {
   const d = destinoNaTurmaFechada(b, client);
+  const desde = validadeDesde > slot.date ? validadeDesde : slot.date;
+  const prazoPresente = validadePresente(desde);
+  const prazoCredito = fimDoMesSeguinte(desde.slice(0, 7));
   const presente = async () => {
     // validade contada da AULA, não de hoje: fechar uma aula de daqui a 3
     // semanas não pode dar um presente que vence 9 dias depois dela
     await prisma.aulaPresente.create({
       data: {
         clientId: client.id,
-        expiresOn: validadePresente(slot.date),
-        motivo: `Turma de ${fmtTurma(slot)} fechada pela escola`,
+        expiresOn: prazoPresente,
+        motivo: (motivo || `Turma de ${fmtTurma(slot)} fechada pela escola`).slice(0, 200),
         dadoPor: quem,
       },
     });
-    return { tipo: "presente", texto: `ganhou 1 aula de presente (até ${fmtDiaBR(validadePresente(slot.date))})` };
+    return { tipo: "presente", texto: `ganhou 1 aula de presente (até ${fmtDiaBR(prazoPresente)})` };
   };
   const credito = async () => {
-    const c = await creditoDaEscola(client, b);
+    const c = await creditoDaEscola(client, b, desde);
     // Com o crédito na mão, a aula conta no pacote da escala como liberada —
     // senão ela ganharia o crédito E a vaga de volta no pacote do mês.
     await prisma.booking.update({ where: { id: b.id }, data: { liberada: true } });
@@ -2125,11 +2133,21 @@ async function compensarAluna(client, b, slot, quem) {
   if (d.tipo === "credito") return credito();
   if (d.tipo === "presente") return presente();
   if (d.tipo === "devolver_credito") {
-    if (await devolverCredito(b.id)) return { tipo: "devolver_credito", texto: "o crédito de reposição que ela usou voltou" };
+    let c = await devolverCredito(b.id);
+    if (c) {
+      if (validadeDesde && c.expiresOn < prazoCredito)
+        c = await prisma.makeupCredit.update({ where: { id: c.id }, data: { expiresOn: prazoCredito } });
+      return { tipo: "devolver_credito", texto: `o crédito de reposição que ela usou voltou${validadeDesde ? ` (vale até ${fmtDiaBR(c.expiresOn)})` : ""}` };
+    }
     return mensalistaAtiva ? credito() : presente();
   }
   if (d.tipo === "devolver_presente") {
-    if (await devolverPresente(b.id)) return { tipo: "devolver_presente", texto: "a aula de presente voltou" };
+    let p = await devolverPresente(b.id);
+    if (p) {
+      if (validadeDesde && p.expiresOn < prazoPresente)
+        p = await prisma.aulaPresente.update({ where: { id: p.id }, data: { expiresOn: prazoPresente } });
+      return { tipo: "devolver_presente", texto: `a aula de presente voltou${validadeDesde ? ` (vale até ${fmtDiaBR(p.expiresOn)})` : ""}` };
+    }
     return presente();
   }
   if (d.tipo === "devolver_passe") {
@@ -11221,7 +11239,12 @@ app.post("/api/feriados/:date/cancelar-aulas", wrap(async (req, res) => {
     const client = fichas.find((c) => c.name === b.clientName) || null;
     let r;
     try {
-      r = await compensarAluna(client, b, { date: b.date, time: b.time, unit: b.unit }, quem);
+      // A validade conta do dia em que a escola volta a abrir (01/12/2026)
+      const volta = retornoDoRecesso(b.unit ? FERIADOS_POR_UNIDADE[b.unit] : FERIADOS, b.date);
+      r = await compensarAluna(client, b, { date: b.date, time: b.time, unit: b.unit }, quem, {
+        validadeDesde: volta,
+        motivo: `Recesso da escola: aula de ${fmtTurma(b)}`,
+      });
     } catch (e) {
       console.error(`[recesso] ${b.clientName}: aula de ${b.date} cancelada, mas a compensação falhou: ${e.message}`);
       r = { tipo: "erro", texto: "aula cancelada, mas não consegui registrar o crédito — confira na ficha" };
