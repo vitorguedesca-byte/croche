@@ -67,6 +67,7 @@ import {
   PERIODO_MAX_DIAS,
 } from "./feriados.js";
 import { padronizarNome } from "./nomes.js";
+import { criarMadrinhas } from "./madrinha.js";
 import { classificarFicha } from "./classificaFicha.js";
 import {
   normalizarCodigo,
@@ -7650,6 +7651,71 @@ app.post("/api/clients/:id/presente-book", wrap(async (req, res) => {
   }
 }));
 
+/* ===================== MADRINHA DE TURMA =====================
+   Regras e porquê em madrinha.js. Aqui: a rodada de hora em hora e as rotas. */
+const { presentearMadrinha, rodadaMadrinhas, resumoMadrinhas } = criarMadrinhas({
+  prisma, todayISO, motivoNaoPresentear, validadePresente, anotarNaFicha, fmtDiaBR, resumoPresente,
+});
+const dispararMadrinhas = () => rodadaMadrinhas().catch((e) => console.warn("[madrinha]", e.message));
+setInterval(dispararMadrinhas, 60 * 60 * 1000);
+setTimeout(dispararMadrinhas, 75_000);
+
+/* ---------- MADRINHAS (painel) ----------
+   Listar · nomear (ou reativar) · editar turma/obs · encerrar · tentar de novo
+   o presente do mês. Quem pode é o módulo Alunos (accessPolicy.js). */
+app.get("/api/madrinhas", wrap(async (req, res) => {
+  res.json(await resumoMadrinhas());
+}));
+
+app.post("/api/madrinhas", wrap(async (req, res) => {
+  const clientId = Number(req.body?.clientId);
+  const client = clientId ? await prisma.client.findUnique({ where: { id: clientId } }) : null;
+  if (!client) return res.status(404).json({ error: "Escolha uma aluna do cadastro." });
+  if (client.status === "cancelado") return res.status(409).json({ error: `${client.name} está com a inscrição cancelada — reative a ficha antes.` });
+  const turma = String(req.body?.turma || "").trim().slice(0, 120) || null;
+  const obs = String(req.body?.obs || "").trim().slice(0, 200) || null;
+  const quem = req.admin?.nome || req.admin?.username || null;
+  const hoje = todayISO();
+  const antes = await prisma.madrinha.findUnique({ where: { clientId } });
+  if (antes?.ativa) return res.status(409).json({ error: `${client.name} já é madrinha.` });
+  const m = antes
+    ? await prisma.madrinha.update({ where: { id: antes.id }, data: { ativa: true, desde: hoje, encerradaEm: null, turma, obs, criadoPor: quem } })
+    : await prisma.madrinha.create({ data: { clientId, turma, obs, desde: hoje, criadoPor: quem } });
+  await anotarNaFicha(clientId, `🌟 ${fmtDiaBR(hoje)}: virou madrinha de turma${turma ? ` (${turma})` : ""}${quem ? ` — por ${quem}` : ""}. Ganha 1 aula de presente por mês.`);
+  const presente = await presentearMadrinha(m, { hoje });
+  res.json({ madrinha: m, presente });
+}));
+
+app.patch("/api/madrinhas/:id", wrap(async (req, res) => {
+  const m = await prisma.madrinha.findUnique({ where: { id: Number(req.params.id) } });
+  if (!m) return res.status(404).json({ error: "Madrinha não encontrada." });
+  const data = {};
+  if ("turma" in (req.body || {})) data.turma = String(req.body.turma || "").trim().slice(0, 120) || null;
+  if ("obs" in (req.body || {})) data.obs = String(req.body.obs || "").trim().slice(0, 200) || null;
+  res.json(await prisma.madrinha.update({ where: { id: m.id }, data }));
+}));
+
+// Encerrar não recolhe o presente já dado: ele segue valendo até vencer.
+app.post("/api/madrinhas/:id/encerrar", wrap(async (req, res) => {
+  const m = await prisma.madrinha.findUnique({ where: { id: Number(req.params.id) } });
+  if (!m) return res.status(404).json({ error: "Madrinha não encontrada." });
+  if (!m.ativa) return res.status(409).json({ error: "Esta madrinha já está encerrada." });
+  const hoje = todayISO();
+  const quem = req.admin?.nome || req.admin?.username || null;
+  const atualizado = await prisma.madrinha.update({ where: { id: m.id }, data: { ativa: false, encerradaEm: hoje } });
+  await anotarNaFicha(m.clientId, `🌟 ${fmtDiaBR(hoje)}: deixou de ser madrinha de turma${quem ? ` — por ${quem}` : ""}.`);
+  res.json(atualizado);
+}));
+
+// Tentar de novo agora o presente do mês (ex.: depois de abrir o portal dela).
+app.post("/api/madrinhas/:id/presentear", wrap(async (req, res) => {
+  const m = await prisma.madrinha.findUnique({ where: { id: Number(req.params.id) } });
+  if (!m) return res.status(404).json({ error: "Madrinha não encontrada." });
+  const r = await presentearMadrinha(m);
+  if (!r.ok) return res.status(409).json({ error: r.motivo });
+  res.json(r);
+}));
+
 // Marcar reposição em nome da aluna — body { slotId }
 app.post("/api/clients/:id/makeup-book", wrap(async (req, res) => {
   const client = await prisma.client.findUnique({ where: { id: Number(req.params.id) } });
@@ -12187,6 +12253,37 @@ const TABELAS_ESPERADAS = [
       INDEX \`AulaPresente_usedBookingId_idx\`(\`usedBookingId\`),
       PRIMARY KEY (\`id\`),
       CONSTRAINT \`AulaPresente_clientId_fkey\` FOREIGN KEY (\`clientId\`)
+        REFERENCES \`Client\`(\`id\`) ON DELETE CASCADE ON UPDATE CASCADE
+    ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`],
+  /* Madrinha de turma (30/11/2026). Sem elas o menu e a rodada mensal quebram. */
+  ["Madrinha", `CREATE TABLE IF NOT EXISTS \`Madrinha\` (
+      \`id\` INTEGER NOT NULL AUTO_INCREMENT,
+      \`clientId\` INTEGER NOT NULL,
+      \`turma\` VARCHAR(120) NULL,
+      \`obs\` VARCHAR(200) NULL,
+      \`ativa\` BOOLEAN NOT NULL DEFAULT true,
+      \`desde\` VARCHAR(10) NOT NULL,
+      \`encerradaEm\` VARCHAR(10) NULL,
+      \`criadoPor\` VARCHAR(60) NULL,
+      \`createdAt\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+      UNIQUE INDEX \`Madrinha_clientId_key\`(\`clientId\`),
+      PRIMARY KEY (\`id\`),
+      CONSTRAINT \`Madrinha_clientId_fkey\` FOREIGN KEY (\`clientId\`)
+        REFERENCES \`Client\`(\`id\`) ON DELETE CASCADE ON UPDATE CASCADE
+    ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`],
+  ["MadrinhaEnvio", `CREATE TABLE IF NOT EXISTS \`MadrinhaEnvio\` (
+      \`id\` INTEGER NOT NULL AUTO_INCREMENT,
+      \`madrinhaId\` INTEGER NOT NULL,
+      \`clientId\` INTEGER NOT NULL,
+      \`competencia\` VARCHAR(7) NOT NULL,
+      \`presenteId\` INTEGER NULL,
+      \`createdAt\` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+      UNIQUE INDEX \`MadrinhaEnvio_clientId_competencia_key\`(\`clientId\`, \`competencia\`),
+      INDEX \`MadrinhaEnvio_madrinhaId_idx\`(\`madrinhaId\`),
+      PRIMARY KEY (\`id\`),
+      CONSTRAINT \`MadrinhaEnvio_madrinhaId_fkey\` FOREIGN KEY (\`madrinhaId\`)
+        REFERENCES \`Madrinha\`(\`id\`) ON DELETE CASCADE ON UPDATE CASCADE,
+      CONSTRAINT \`MadrinhaEnvio_clientId_fkey\` FOREIGN KEY (\`clientId\`)
         REFERENCES \`Client\`(\`id\`) ON DELETE CASCADE ON UPDATE CASCADE
     ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`],
   ["HolidayOverride", `CREATE TABLE IF NOT EXISTS \`HolidayOverride\` (

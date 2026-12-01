@@ -75,6 +75,8 @@ model Client {
   extras    ExtraPass[]
   presentes AulaPresente[]
   precos    MonthlyPrice[]
+  madrinha  Madrinha?
+  madrinhaEnvios MadrinhaEnvio[]
 }
 
 /* Aula de PRESENTE dada pela ADMIN na ficha da aluna (Vitor, 05/10/2026).
@@ -97,6 +99,41 @@ model AulaPresente {
 
   @@index([clientId])
   @@index([usedBookingId])
+}
+
+/* MADRINHA DE TURMA (Vitor, 30/11/2026). A admin escolhe, entre as alunas
+   cadastradas, quem é madrinha; todo mês o sistema dá a cada madrinha ativa
+   1 aula de presente (uma AulaPresente comum — mesmas regras e validade).
+   Uma linha por aluna: encerrar e reativar mexem na mesma linha, e o histórico
+   do que já foi dado mora em MadrinhaEnvio. */
+model Madrinha {
+  id        Int      @id @default(autoincrement())
+  clientId  Int      @unique
+  client    Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  turma     String?  @db.VarChar(120) // qual turma ela apadrinha (texto livre)
+  obs       String?  @db.VarChar(200)
+  ativa     Boolean  @default(true)
+  desde     String   @db.VarChar(10) // 'YYYY-MM-DD' — início da madrinha (ou da última reativação)
+  encerradaEm String? @db.VarChar(10)
+  criadoPor String?  @db.VarChar(60)
+  createdAt DateTime @default(now())
+  envios    MadrinhaEnvio[]
+}
+
+/* O presente do mês de UMA madrinha. A chave única (aluna, mês) é o que
+   garante "1 por mês", mesmo com duas rodadas ao mesmo tempo (deploy). */
+model MadrinhaEnvio {
+  id          Int      @id @default(autoincrement())
+  madrinhaId  Int
+  madrinha    Madrinha @relation(fields: [madrinhaId], references: [id], onDelete: Cascade)
+  clientId    Int
+  client      Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  competencia String   @db.VarChar(7) // 'YYYY-MM'
+  presenteId  Int? // AulaPresente criada (sem FK: o presente segue a vida dele)
+  createdAt   DateTime @default(now())
+
+  @@unique([clientId, competencia])
+  @@index([madrinhaId])
 }
 
 // Valor da mensalidade combinado para UM mês específico — desconto pontual,

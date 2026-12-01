@@ -178,6 +178,14 @@ export const api = {
     recolher: (id) => req("POST", `/api/presentes/${id}/cancelar`, {}),
     marcar: (clientId, slotId, forcar) => req("POST", `/api/clients/${clientId}/presente-book`, { slotId, forcar: !!forcar }),
   },
+  // Madrinha de turma: 1 aula de presente por mês, dada pelo sistema
+  madrinhas: {
+    list: () => req("GET", "/api/madrinhas"),
+    criar: (data) => req("POST", "/api/madrinhas", data),
+    editar: (id, data) => req("PATCH", `/api/madrinhas/${id}`, data),
+    encerrar: (id) => req("POST", `/api/madrinhas/${id}/encerrar`, {}),
+    presentear: (id) => req("POST", `/api/madrinhas/${id}/presentear`, {}),
+  },
   enroll: (clientId, data) => req("POST", `/api/clients/${clientId}/enroll`, data),
   // aluna nova / da avulsa: reserva de matrícula com cobrança (taxa + 1ª mensalidade)
   abrirMatricula: (clientId, data) => req("POST", `/api/clients/${clientId}/matricula`, data),
