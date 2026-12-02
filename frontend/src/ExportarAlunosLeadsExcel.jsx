@@ -2,7 +2,11 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "./api.js";
 import { toast } from "./toast.jsx";
 
-export function ExportarAlunosLeadsExcel({ className, disabled, title, children }) {
+export function ExportarAlunosLeadsExcel({
+  className, disabled, title, children,
+  preparingLabel = "⏳ Gerando Excel…",
+  downloadLabel = "⬇ Baixar Excel (.xlsx)",
+}) {
   const [gerando, setGerando] = useState(false);
   const [arquivo, setArquivo] = useState(null);
   const pedido = useRef(null);
@@ -47,13 +51,13 @@ export function ExportarAlunosLeadsExcel({ className, disabled, title, children 
 
   if (arquivo && !disabled) return (
     <a className={className} href={arquivo.url} download={arquivo.nome} title={title} style={{ textDecoration: "none" }}>
-      ⬇ Baixar Excel (.xlsx)
+      {downloadLabel}
     </a>
   );
 
   return (
     <button className={className} type="button" disabled={disabled || gerando} onClick={preparar} title={title}>
-      {gerando ? "⏳ Gerando Excel…" : children}
+      {gerando ? preparingLabel : children}
     </button>
   );
 }

@@ -87,6 +87,24 @@ const TITLES = {
   config:       ["Configurações", "Padrões do sistema, unidades e profissionais"],
 };
 
+const SIDEBAR_ACTION_ICONS = {
+  preview: "M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6-10-6-10-6Z M14.5 12a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0Z",
+  download: "M12 3v12m-4-4 4 4 4-4M5 15v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4",
+  logout: "M10 17l5-5-5-5m5 5H3m11-8h5a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-5",
+};
+
+function SidebarActionLabel({ icon, format, children }) {
+  return (
+    <>
+      <svg className="side-action-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d={SIDEBAR_ACTION_ICONS[icon]} />
+      </svg>
+      <span className="side-action-label">{children}</span>
+      {format && <span className="side-action-format">{format}</span>}
+    </>
+  );
+}
+
 export default function App() {
   const { data, error, reload, refreshing } = useStore();
   const { open } = useModal();
@@ -211,6 +229,8 @@ export default function App() {
   }[currentView];
   const [tituloAtual, subtituloAtual] = TITLES[currentView] || ["Acesso ao painel", "Nenhum módulo liberado. Solicite um perfil à Admin."];
   const nav = NAV.filter((n, i) => n.view ? canView(n.view) : NAV.slice(i + 1, NAV.findIndex((m, j) => j > i && m.sep) < 0 ? undefined : NAV.findIndex((m, j) => j > i && m.sep)).some(m => m.view && canView(m.view)));
+  const podeExportarMarcacoes = canAccess("relatorios");
+  const podeExportarAlunosLeads = podeExportarMarcacoes || canAccess("alunos") || canAccess("funil");
 
   return (
     <div className="app">
@@ -225,15 +245,35 @@ export default function App() {
           : <button key={i} className={`nav-item ${currentView === n.view ? "active" : ""}`} onClick={() => go(n.view)}><span className="ic">{n.ic}</span> {n.label}</button>)}
         <div className="spacer" />
         <div className="side-foot">
-          {instrutora ? "Acesso de consulta · somente leitura" : "Backend MySQL + Prisma · React"}
-          {getSession()?.role === "admin" && <button onClick={() => setMode("cliente")}>👁 Ver como aluno</button>}
-          {(canAccess("relatorios") || canAccess("alunos") || canAccess("funil")) && (
-            <ExportarAlunosLeadsExcel title="Baixar planilha Excel (.xlsx) com alunos ativos, ex-alunos e leads">
-              📊 ⬇ Exportar Alunos e Leads (Excel)
-            </ExportarAlunosLeadsExcel>
+          {instrutora && <p className="side-foot-note">Acesso somente para consulta</p>}
+          {getSession()?.role === "admin" && (
+            <button type="button" className="side-action side-action-preview" onClick={() => setMode("cliente")}>
+              <SidebarActionLabel icon="preview">Ver como aluno</SidebarActionLabel>
+            </button>
           )}
-          {canAccess("relatorios") && <button onClick={() => exportBookingsCsv(data)}>⬇ Exportar marcações (CSV)</button>}
-          <button onClick={async () => { try { await api.admin.logout(); } catch {} setToken(null); window.location.reload(); }}>🚪 Sair</button>
+          {podeExportarAlunosLeads && (
+            <section aria-labelledby="side-exports-title">
+              <h2 id="side-exports-title" className="side-exports-title">Exportações</h2>
+              <div className="side-exports">
+                <ExportarAlunosLeadsExcel
+                  className="side-action"
+                  title="Baixar planilha Excel (.xlsx) com alunos ativos, ex-alunos e leads"
+                  preparingLabel={<SidebarActionLabel icon="download" format="Excel">Gerando…</SidebarActionLabel>}
+                  downloadLabel={<SidebarActionLabel icon="download" format="Excel">Baixar planilha</SidebarActionLabel>}
+                >
+                  <SidebarActionLabel icon="download" format="Excel">Alunos e leads</SidebarActionLabel>
+                </ExportarAlunosLeadsExcel>
+                {podeExportarMarcacoes && (
+                  <button type="button" className="side-action" onClick={() => exportBookingsCsv(data)}>
+                    <SidebarActionLabel icon="download" format="CSV">Marcações</SidebarActionLabel>
+                  </button>
+                )}
+              </div>
+            </section>
+          )}
+          <button type="button" className="side-action side-action-logout" onClick={async () => { try { await api.admin.logout(); } catch {} setToken(null); window.location.reload(); }}>
+            <SidebarActionLabel icon="logout">Sair da conta</SidebarActionLabel>
+          </button>
         </div>
       </aside>
 
