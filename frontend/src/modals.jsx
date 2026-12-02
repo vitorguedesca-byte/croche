@@ -3176,6 +3176,9 @@ function useResumoReposicao(clientId, horarios = false) {
 function MakeupBlock({ client }) {
   const { open } = useModal();
   const { resumo, erro, recarregar } = useResumoReposicao(client.id);
+  const disponiveis = (resumo?.creditos || []).filter(credito => credito.situacao === "disponivel");
+  const proximoVencimento = disponiveis.map(credito => credito.expiresOn).sort()[0];
+  const noLimite = resumo?.mes.restantes === 0;
 
   const rotulo = {
     disponivel: ["b-ok", "disponível"],
@@ -3195,18 +3198,35 @@ function MakeupBlock({ client }) {
           <button data-access="agenda:2" className="btn sec sm" disabled={!resumo?.saldo || !resumo.elegivel} onClick={() => open(<MakeupBookForm client={client} />)}>
             Marcar reposição
           </button>
+          {resumo?.podeAutorizar && resumo.elegivel && resumo.saldo > 0 && noLimite && (
+            <button data-access="agenda:2" className="btn sec sm" onClick={() => open(<MakeupBookForm client={client} excecao />)}>
+              Marcar como exceção
+            </button>
+          )}
         </div>
       </div>
       {!resumo && <div className="help" role="status">{erro || "Consultando créditos de reposição…"} {erro && <button className="btn ghost sm" onClick={recarregar}>Tentar novamente</button>}</div>}
       {resumo && (resumo.elegivel
         ? <div className="help">
-            {resumo.mes.marcadas} de {resumo.regras.maxPorMes} reposições marcadas neste mês. O crédito vale até o fim do mês seguinte ao da aula liberada.
+            {resumo.mes.marcadas} reposições em {compLabel(resumo.mes.competencia)} · limite mensal de {resumo.regras.maxPorMes}.
+            {proximoVencimento && <> {disponiveis.length === 1 ? "Crédito válido até" : "Próximo vencimento"} <b>{fmtDate(proximoVencimento)}</b>.</>}
+            {noLimite && resumo.saldo > 0 && " O limite do mês foi atingido. Use Marcar reposição para consultar datas em outros meses."}
             {!resumo.saldo && " Para gerar crédito, abra a aula em Aulas e use Liberar vaga. O sistema aplica as regras de antecedência."}
           </div>
         : <div className="help" style={{ color: "var(--danger)" }}>{resumo.motivo}</div>)}
+      {resumo?.mes.aulas?.length > 0 && (
+        <div style={{ marginTop: ".6rem" }}>
+          {resumo.mes.aulas.map(aula => (
+            <div className="roster-row" key={aula.id}>
+              <div className="rr-info"><b>Reposição em {fmtDate(aula.date)} · {aula.time}</b></div>
+              {aula.excecao && <span className="badge b-warn">Exceção</span>}
+            </div>
+          ))}
+        </div>
+      )}
       {resumo?.creditos.length > 0 && (
         <div style={{ marginTop: ".6rem" }}>
-          {resumo.creditos.slice(0, 6).map((m) => {
+          {[...disponiveis, ...resumo.creditos.filter(credito => credito.situacao !== "disponivel").slice(0, Math.max(0, 6 - disponiveis.length))].map((m) => {
             const [cls, txt] = rotulo[m.situacao];
             return (
               <div className="roster-row" key={m.id}>
@@ -3226,7 +3246,7 @@ function MakeupBlock({ client }) {
 
 /* Escolha de turma para marcar o aluno — só turmas futuras com vaga livre.
    Serve tanto para a reposição (consome crédito) quanto para a aula extra (paga). */
-function SlotPicker({ client, titulo, ajuda, confirmar, acao, sucesso, ate = null, aba, horarios, aviso, onError, onBack, onBooked }) {
+function SlotPicker({ client, titulo, ajuda, confirmar, acao, sucesso, ate = null, aba, horarios, aviso, onError, onBack, onBooked, pedirMotivo = false }) {
   const { data, run } = useStore();
   const { open } = useModal();
   const voltarAoPerfil = () => open(<ClientProfile client={client} initialTab={aba} />);
@@ -3244,8 +3264,12 @@ function SlotPicker({ client, titulo, ajuda, confirmar, acao, sucesso, ate = nul
     marcando.current = true;
     setOcupado(true);
     try {
-      if (!(await confirmModal({ title: titulo, message: confirmar(s), confirmLabel: titulo }))) return;
-      await run(acao(s, false)); // run já avisa o erro na tela
+      const confirmacao = { title: titulo, message: confirmar(s), confirmLabel: titulo };
+      const resposta = pedirMotivo
+        ? await promptModal({ ...confirmacao, label: "Motivo da exceção", required: true, minLength: 3, maxLength: 500 })
+        : await confirmModal(confirmacao);
+      if (!resposta) return;
+      await run(acao(s, false, pedirMotivo ? resposta.trim() : undefined)); // run já avisa o erro na tela
       toast(sucesso);
       if (onBooked) onBooked(s);
       else voltarAoPerfil();
@@ -3280,26 +3304,29 @@ function SlotPicker({ client, titulo, ajuda, confirmar, acao, sucesso, ate = nul
   );
 }
 
-export function MakeupBookForm({ client, slotId, onBack, onBooked }) {
-  const { resumo, erro, recarregar } = useResumoReposicao(client.id, true);
+export function MakeupBookForm({ client, slotId, onBack, onBooked, excecao = false }) {
+  const { resumo, erro, recarregar } = useResumoReposicao(client.id, excecao ? "excecao" : true);
   const horarios = resumo?.horarios || [];
   const turmas = slotId ? horarios.filter((s) => s.id === slotId) : horarios;
   const aviso = erro ? <>{erro} <button className="btn ghost sm" onClick={recarregar}>Tentar novamente</button></>
     : !resumo ? "Consultando horários de reposição…"
     : !resumo.elegivel ? resumo.motivo
     : !resumo.saldo ? "A aluna está sem créditos disponíveis."
+    : excecao && resumo.mes.restantes > 0 ? "A aluna voltou a ter espaço no limite do mês. Use Marcar reposição na ficha."
+    : excecao ? "Nenhuma turma com vaga para a exceção neste mês."
     : slotId ? "Esta turma não está disponível para reposição desta aluna. Você pode consultar outros horários em Nova marcação."
     : "Nenhuma turma disponível para reposição nas datas permitidas.";
   return (
     <SlotPicker
       client={client}
-      titulo="Marcar reposição"
-      ajuda={<>{slotId ? `Reposição para ${client.name} na turma selecionada.` : `Escolha uma turma para ${client.name}.`} A reposição acontece em uma data posterior à aula liberada e usa um crédito.
+      titulo={excecao ? "Marcar como exceção" : "Marcar reposição"}
+      ajuda={<>{excecao ? `Escolha uma turma deste mês para ${client.name}. A autorização vale para uma reserva e usa um crédito.` : `${slotId ? `Reposição para ${client.name} na turma selecionada.` : `Escolha uma turma para ${client.name}.`} A reposição acontece em uma data posterior à aula liberada e usa um crédito.`}
         {resumo?.regras.semSabado && " Para a grade desta aluna, a reposição é de segunda a sexta."}
       </>}
-      confirmar={(s) => `Marcar ${client.name} em reposição?\n\n${s.unit}\n${fmtDateLong(s.date)} às ${s.time}\n\nIsso consome 1 crédito.`}
-      acao={(s) => api.makeupBook(client.id, s.id)}
-      sucesso="Reposição marcada. 💚"
+      confirmar={(s) => `Marcar ${client.name} em reposição${excecao ? " acima do limite mensal" : ""}?\n\n${s.unit}\n${fmtDateLong(s.date)} às ${s.time}\n\nIsso consome 1 crédito.`}
+      acao={(s, _forcar, motivo) => api.makeupBook(client.id, s.id, motivo)}
+      pedirMotivo={excecao}
+      sucesso={excecao ? "Reposição marcada como exceção." : "Reposição marcada. 💚"}
       aba="repo"
       horarios={turmas}
       aviso={aviso}

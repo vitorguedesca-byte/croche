@@ -67,6 +67,15 @@ async function record(db, model, before, after, who) {
   } });
 }
 
+function recordMakeupException(db, booking, clientId, creditId) {
+  const { date, time, unit } = booking;
+  return db.dataAudit.create({ data: {
+    ...identity(), entity: "makeupException", entityId: booking.id, clientId, clientName: booking.clientName,
+    competencia: date.slice(0, 7), action: "criado",
+    changes: Object.fromEntries(Object.entries({ date, time, unit, creditId }).map(([key, after]) => [key, { before: null, after }])),
+  } });
+}
+
 async function mutate(db, model, operation, args, who) {
   const delegate = db[model];
   // Captura por id depois da escrita: updateMany pode mudar a própria condição
@@ -107,6 +116,7 @@ async function mutate(db, model, operation, args, who) {
 export function createAuditedPrisma(base, inTransaction = false) {
   const cache = new Map();
   return new Proxy(base, { get(target, key) {
+    if (key === "$recordMakeupException" && inTransaction) return (booking, clientId, creditId) => recordMakeupException(target, booking, clientId, creditId);
     if (key === "$transaction" && !inTransaction) return (callback, options = {}) => {
       if (typeof callback !== "function") throw new TypeError("Use transação por callback para preservar a auditoria.");
       return target.$transaction(tx => callback(createAuditedPrisma(tx, true)), { ...options, isolationLevel: "Serializable" });
@@ -173,7 +183,7 @@ export function createDataAuditRoutes(prisma) {
       const search = typeof req.query.search === "string" ? req.query.search.trim().slice(0, 100) : "";
       const entity = req.query.entity;
       if ((clientId !== null && (!Number.isSafeInteger(clientId) || clientId < 1)) || (before !== null && (!Number.isSafeInteger(before) || before < 1))) return res.status(400).json({ error: "Filtro de auditoria inválido." });
-      if (entity && !Object.hasOwn(AUDIT_FIELDS, entity)) return res.status(400).json({ error: "Tipo de registro inválido." });
+      if (entity && entity !== "makeupException" && !Object.hasOwn(AUDIT_FIELDS, entity)) return res.status(400).json({ error: "Tipo de registro inválido." });
       const conditions = [
         ...(clientId ? [{ OR: [{ clientId }, { entity: "settings" }] }] : []),
         ...(before ? [{ id: { lt: before } }] : []),

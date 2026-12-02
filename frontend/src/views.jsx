@@ -637,7 +637,7 @@ export function Marcacoes() {
 const initials = (n) => (n || "").trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join("").toUpperCase();
 
 export function Clientes({ params, go }) {
-  const { data, run } = useStore();
+  const { data, run, lastUpdated } = useStore();
   const { open } = useModal();
   const [tab, setTab] = useState(params?.tab === "novato" ? "novato" : params?.tab === "lead" ? "lead" : "cliente"); // cliente | novato | lead
   useEffect(() => { if (params?.tab) setTab(params.tab === "novato" ? "novato" : params.tab === "lead" ? "lead" : "cliente"); }, [params?.tab]);
@@ -645,6 +645,25 @@ export function Clientes({ params, go }) {
   const [unitF, setUnitF] = useState("Todas");
   const [planF, setPlanF] = useState("Todos");
   const [sortBy, setSortBy] = useState("nome");
+  const [soLimiteReposicao, setSoLimiteReposicao] = useState(false);
+  const [limiteReposicao, setLimiteReposicao] = useState(null);
+  const [erroReposicao, setErroReposicao] = useState("");
+  const filtroReposicaoAtivo = tab === "cliente" && soLimiteReposicao;
+  useEffect(() => {
+    if (!filtroReposicaoAtivo) return;
+    let ativo = true;
+    api.getMakeupAtLimit().then(resumo => {
+      if (!ativo) return;
+      setLimiteReposicao(resumo);
+      setErroReposicao("");
+    }).catch(erro => {
+      if (!ativo) return;
+      setLimiteReposicao(null);
+      setErroReposicao(erro.message);
+    });
+    return () => { ativo = false; };
+  }, [filtroReposicaoAtivo, lastUpdated]);
+  const alunasNoLimite = new Map((limiteReposicao?.alunas || []).map(aluna => [aluna.clientId, aluna]));
   // "Aulas" na lista = aulas FEITAS no mês corrente (não o total da vida toda).
   const comp = compAtual();
   const mesOf = (c) => clientMonthClasses(data, c.name, comp);
@@ -671,7 +690,9 @@ export function Clientes({ params, go }) {
 
   const cleanSearch = search.trim();
   const searchDigits = cleanSearch.replace(/\D/g, "");
-  let list = (groups[tab] || []).filter((c) => {
+  const candidatos = filtroReposicaoAtivo ? data.clients : groups[tab];
+  const list = candidatos.filter((c) => {
+    if (filtroReposicaoAtivo && !alunasNoLimite.has(c.id)) return false;
     if (cleanSearch) {
       const matchesName = contemBusca(c.name, cleanSearch);
       const matchesPhone = (c.phone || "").includes(cleanSearch) || (searchDigits.length > 0 && (c.phone || "").replace(/\D/g, "").includes(searchDigits));
@@ -680,9 +701,15 @@ export function Clientes({ params, go }) {
       if (!matchesName && !matchesPhone && !matchesCpf) return false;
     }
     return (unitF === "Todas" || c.unit === unitF) &&
-      (planF === "Todos" || (planF === "Mensalistas" ? c.plan === "mensalista" : c.plan !== "mensalista"));
+      (filtroReposicaoAtivo || planF === "Todos" || (planF === "Mensalistas" ? c.plan === "mensalista" : c.plan !== "mensalista"));
   });
-  list = [...list].sort((a, b) => sortBy === "aulas" ? cntOf(b) - cntOf(a) : a.name.localeCompare(b.name));
+  list.sort((a, b) => {
+    if (filtroReposicaoAtivo) {
+      const porVencimento = alunasNoLimite.get(a.id).proximoVencimento.localeCompare(alunasNoLimite.get(b.id).proximoVencimento);
+      return porVencimento || a.name.localeCompare(b.name);
+    }
+    return sortBy === "aulas" ? cntOf(b) - cntOf(a) : a.name.localeCompare(b.name);
+  });
 
   const resetPin = async (c) => {
     if (!(await confirmModal({ title: "Redefinir PIN", message: `Redefinir o PIN de ${c.name}? O PIN atual será apagado e as sessões do portal serão encerradas. Oriente a aluna a informar seu CPF no portal para criar um novo PIN.`, confirmLabel: "Redefinir PIN", tone: "danger" }))) return;
@@ -748,7 +775,7 @@ export function Clientes({ params, go }) {
     : `Olá ${c.name}! 💚`;
 
   const emptyLabel = {
-    cliente: "Nenhum aluno encontrado.",
+    cliente: filtroReposicaoAtivo ? "Nenhuma aluna com o limite atingido e crédito disponível." : "Nenhum aluno encontrado.",
     novato: "Nenhuma lead de 1ª aula (aula avulsa).",
     lead: "Nenhum lead pendente de remarketing.",
     "ex-aluno": "Nenhuma ex-aluna registrada.",
@@ -777,7 +804,7 @@ export function Clientes({ params, go }) {
             ...data.meta.units.map((u) => ({ value: u, label: u, icon: "📍" })),
           ]}
         />
-        <Select
+        {!filtroReposicaoAtivo && <Select
           compact
           value={planF}
           onChange={setPlanF}
@@ -786,8 +813,8 @@ export function Clientes({ params, go }) {
             { value: "Mensalistas", label: "Mensalistas", icon: "📅" },
             { value: "Avulsos", label: "Avulsos", icon: "🧺" },
           ]}
-        />
-        <Select
+        />}
+        {!filtroReposicaoAtivo && <Select
           compact
           value={sortBy}
           onChange={setSortBy}
@@ -795,16 +822,30 @@ export function Clientes({ params, go }) {
             { value: "nome", label: "Ordenar: Nome", icon: "🔤" },
             { value: "aulas", label: "Ordenar: Mais aulas no mês", icon: "📈" },
           ]}
-        />
+        />}
+        {tab === "cliente" && (
+          <button type="button" className={`btn sm ${filtroReposicaoAtivo ? "sec" : "ghost"}`}
+            aria-pressed={filtroReposicaoAtivo} onClick={() => {
+              setLimiteReposicao(null);
+              setErroReposicao("");
+              setSoLimiteReposicao(!soLimiteReposicao);
+            }}>
+            Limite de reposição atingido
+          </button>
+        )}
         <ExportarAlunosLeadsExcel
           className="btn sec sm"
           title="Extrair planilha Excel (.xlsx) completa com todos os alunos ativos, ex-alunos e leads em todas as etapas"
         >
           📊 ⬇ Extrair Excel
         </ExportarAlunosLeadsExcel>
-        <span className="count">{list.length} de {groups[tab].length}</span>
+        {(!filtroReposicaoAtivo || limiteReposicao) && <span className="count">
+          {filtroReposicaoAtivo ? `${list.length} ${list.length === 1 ? "aluna" : "alunas"}` : `${list.length} de ${groups[tab].length}`}
+        </span>}
       </div>
-      {list.length ? (
+      {filtroReposicaoAtivo && !limiteReposicao ? (
+        <p className="help" role={erroReposicao ? "alert" : "status"}>{erroReposicao || "Consultando créditos de reposição…"}</p>
+      ) : list.length ? (
         <table className="alunos-table">
           <thead>
             <tr>
@@ -822,10 +863,11 @@ export function Clientes({ params, go }) {
             {list.map((c) => {
               const mes = mesOf(c);
               const at = clientAttendance(data, c.name);
+              const reposicao = filtroReposicaoAtivo ? alunasNoLimite.get(c.id) : null;
               return (
                 <tr key={c.id} style={tab === "novato" ? { background: "rgba(194,113,79,.06)" } : tab === "ex-aluno" ? { opacity: 0.9 } : {}}>
                   <td className="c-main">
-                    <div className="cli-row row-click" onClick={() => open(<ClientProfile client={c} />)}>
+                    <div className="cli-row row-click" onClick={() => open(<ClientProfile client={c} initialTab={reposicao ? "repo" : undefined} />)}>
                       <span className="cli-av">{initials(c.name)}</span>
                       <div>
                         <span className="cli-name">{c.name}</span>
@@ -854,6 +896,10 @@ export function Clientes({ params, go }) {
                         })()}
                         {c.origem === "whatsapp" ? <span className="badge b-info ml" title="Cadastro feito pela própria aluna na conversa do WhatsApp — confira os dados">💬 Cadastro via WhatsApp</span> : null}
                         <div className="cli-sub">{c.phone || "sem telefone"}{c.birthday ? " · 🎂 " + fmtDate(c.birthday) : ""}</div>
+                        {reposicao && <div className="cli-sub">
+                          {reposicao.marcadas} reposições em {compLabel(limiteReposicao.competencia)} · limite {limiteReposicao.maxPorMes}<br />
+                          {reposicao.saldo === 1 ? "1 crédito disponível" : `${reposicao.saldo} créditos disponíveis`} · {reposicao.saldo === 1 ? "vence em" : "próximo vencimento em"} {fmtDate(reposicao.proximoVencimento)}
+                        </div>}
                       </div>
                     </div>
                   </td>
@@ -883,6 +929,7 @@ export function Clientes({ params, go }) {
                   </td>
                   <td className="td-actions">
                     <button className="btn wa sm" title="WhatsApp" onClick={() => openWa(c.phone, waMsg(c))}><WaIcon /></button>
+                    {reposicao && <button className="btn sec sm" onClick={() => open(<ClientProfile client={c} initialTab="repo" />)}>Ver reposições</button>}
                     {tab === "ex-aluno" ? (
                       <>
                         <button data-access="alunos:2" className="btn ok sm" title="Restaurar aluna e suas aulas salvas na grade" onClick={() => reativar(c)}>

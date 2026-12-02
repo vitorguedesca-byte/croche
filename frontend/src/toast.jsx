@@ -114,8 +114,9 @@ export function ToastHost() {
               <p className="confirm-msg">{dialog.message}</p>
               {dialog.prompt && (
                 <div className="field" style={{ marginTop: ".9rem" }}>
-                  {dialog.label && <label>{dialog.label}</label>}
+                  {dialog.label && <label htmlFor="toast-prompt-text">{dialog.label}</label>}
                   <textarea
+                    id="toast-prompt-text"
                     value={promptText}
                     onChange={(e) => setPromptText(e.target.value)}
                     placeholder={dialog.placeholder || ""}

@@ -4,7 +4,7 @@ import { Modal } from "./ui.jsx";
 import { compLabel, money } from "./helpers.js";
 import "./DataAudit.css";
 
-const ENTITIES = { invoice: "Mensalidade", client: "Cadastro", monthlyPrice: "Valor combinado", settings: "Configuração de cobrança" };
+const ENTITIES = { invoice: "Mensalidade", client: "Cadastro", monthlyPrice: "Valor combinado", settings: "Configuração de cobrança", makeupException: "Exceção de reposição" };
 const FIELDS = {
   name: "Nome", unit: "Unidade", plan: "Plano", status: "Situação", weeklyFreq: "Aulas por semana", mensalistaTipo: "Tipo do plano",
   monthlyValue: "Valor individual", billingDay: "Dia de vencimento", weeklyFreqAnterior: "Plano anterior", weeklyFreqDesde: "Plano válido desde",
@@ -12,11 +12,13 @@ const FIELDS = {
   clientId: "Cadastro nº", competencia: "Mês de referência", amountCents: "Valor", dueDate: "Vencimento", paidAt: "Pagamento", baixaManual: "Baixa manual", semPix: "Sem Pix", origem: "Origem do valor",
   mensalidadeValor: "Mensalidade padrão", vencimentoDia: "Dia de vencimento padrão", valorPlano1x: "Plano 1x", valorPlano2x: "Plano 2x", valorPlano3x: "Plano 3x", valorPlano4x: "Plano 4x", taxaMatricula: "Taxa de matrícula",
   geracaoAuto: "Emissão automática", cobrarEncargos: "Multa e juros", pixExpira: "Pix expira no vencimento", travaAtraso: "Bloqueio por atraso",
+  date: "Data da aula", time: "Horário", creditId: "Crédito utilizado",
 };
 const VALUES = { pendente: "Pendente", pago: "Pago", cancelado: "Cancelado", ativo: "Ativo", lead: "Lead", mensalista: "Mensalista", avulso: "Avulso", fixo: "Fixo", escala: "Escala", nao_aplica: "Não se aplica", paga: "Paga", convertida: "Convertida", devolvida: "Devolvida", ajuste: "Ajuste", promocao: "Promoção", desconto: "Desconto", voucher: "Campanha", pacote: "Pacote" };
 const currency = new Set(["monthlyValue", "mensalidadeValor", "valorPlano1x", "valorPlano2x", "valorPlano3x", "valorPlano4x", "taxaMatricula"]);
 const actionOf = item => {
   const labels = { criado: ["criado", "criada"], alterado: ["alterado", "alterada"], excluido: ["excluído", "excluída"] };
+  if (item.entity === "makeupException" && item.action === "criado") return "autorizada";
   return labels[item.action]?.[["invoice", "settings"].includes(item.entity) ? 1 : 0] || item.action;
 };
 function valueOf(field, value) {

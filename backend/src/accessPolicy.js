@@ -40,6 +40,10 @@ export function permissionsFor(user) {
 export function can(user, module, level = 1) {
   return (permissionsFor(user)[module] || 0) >= level;
 }
+
+export function podeAutorizarExcecaoReposicao(user) {
+  return user?.active === true && user.role === "admin" && user.username === "inez";
+}
 export function requirement(method, path) {
   const level = ["GET", "HEAD"].includes(method) ? 1 : 2;
   if (/^\/api\/admin\/(me|logout)$/.test(path) || path === "/api/state") return [];

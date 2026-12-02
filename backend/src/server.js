@@ -1,7 +1,7 @@
 import express from "express";
 import { createAccessControl } from "./accessControl.js";
 import { auditRequestContext, createDataAuditRoutes, DATA_AUDIT_TABLE_SQL, withAuditContext } from "./dataAudit.js";
-import { filterState } from "./accessPolicy.js";
+import { filterState, podeAutorizarExcecaoReposicao } from "./accessPolicy.js";
 import { createPortalAuth } from "./portalAuth.js";
 import { bindPortalBookingScope, bookingWhere, clientForPanelBooking, ownsPortalBooking } from "./portalBookingScope.js";
 import { waWebhookJson } from "./waWebhookAuth.js";
@@ -611,27 +611,32 @@ async function creditosComAulaDeVolta(client, creditos, db = prisma) {
 // Quantas aulas de reposição a aluna já tem marcadas no mês 'YYYY-MM'.
 // Conta pela data da aula reposta (é assim que ela enxerga "duas por mês");
 // aula cancelada não conta, então liberar a reposição devolve a vaga do mês.
+const filtroReposicoesNoMes = (client, comp) => ({
+  ...bookingWhere(client),
+  paymentMethod: PGTO_REPOSICAO,
+  status: { not: "cancelada" },
+  date: { gte: `${comp}-01`, lte: `${comp}-31` },
+});
+
 async function reposicoesNoMes(client, comp, db = prisma) {
-  return db.booking.count({
-    where: {
-      ...bookingWhere(client),
-      paymentMethod: PGTO_REPOSICAO,
-      status: { not: "cancelada" },
-      date: { gte: `${comp}-01`, lte: `${comp}-31` },
-    },
-  });
+  return db.booking.count({ where: filtroReposicoesNoMes(client, comp) });
 }
 
 // Saldo + histórico, já classificando cada crédito para a tela
-async function resumoReposicao(client) {
+async function resumoReposicao(client, { detalhar = false } = {}) {
   const t = todayISO();
   const compAtual = t.slice(0, 7);
-  const [eleg, creditos, marcadasNoMes, aulasFuturas] = await Promise.all([
+  const [eleg, creditos, reposicoes, aulasFuturas] = await Promise.all([
     elegivelReposicao(client),
     prisma.makeupCredit.findMany({ where: { clientId: client.id }, orderBy: { createdAt: "desc" } }),
-    reposicoesNoMes(client, compAtual),
+    detalhar ? prisma.booking.findMany({
+      where: filtroReposicoesNoMes(client, compAtual),
+      select: { id: true, date: true, time: true },
+      orderBy: [{ date: "asc" }, { time: "asc" }],
+    }) : reposicoesNoMes(client, compAtual),
     aulasAtivasDe(client, t),
   ]);
+  const marcadasNoMes = detalhar ? reposicoes.length : reposicoes;
   // A aula de origem voltou para a agenda? Então não há o que repor.
   const voltaram = await creditosComAulaDeVolta(client, creditos);
   const marcados = creditos.map((c) => ({
@@ -659,6 +664,7 @@ async function resumoReposicao(client) {
       competencia: compAtual,
       marcadas: marcadasNoMes,
       restantes: Math.max(0, REPO_MAX_MES - marcadasNoMes),
+      ...(detalhar && { aulas: reposicoes }),
     },
     regras: {
       maxPorMes: REPO_MAX_MES,
@@ -731,12 +737,15 @@ function impedimentoHorarioReposicao(client, slot, hoje, semSabado) {
   return null;
 }
 
-async function horariosReposicao(client, resumo) {
-  if (!resumo.elegivel || !resumo.saldo) return [];
+async function horariosReposicao(client, resumo, { excecao = false } = {}) {
+  if (!resumo.elegivel || !resumo.saldo || (excecao && resumo.mes.restantes > 0)) return [];
   const t = todayISO();
   const inicio = resumo.reporAPartirDe > t ? resumo.reporAPartirDe : t;
   const slots = (await prisma.slot.findMany({
-    where: { date: { gte: inicio }, ...(client.unit ? { unit: client.unit } : {}) },
+    where: {
+      date: { gte: inicio, ...(excecao ? { lte: `${t.slice(0, 7)}-31` } : {}) },
+      ...(client.unit ? { unit: client.unit } : {}),
+    },
     orderBy: [{ date: "asc" }, { time: "asc" }],
   })).filter(s => !impedimentoHorarioReposicao(client, s, t, resumo.regras.semSabado));
   if (!slots.length) return [];
@@ -758,18 +767,18 @@ async function horariosReposicao(client, resumo) {
   }
   return slots
     .filter(s => !naAgenda.has(s.id)
-      && (reposPorMes.get(s.date.slice(0, 7)) || 0) < REPO_MAX_MES
+      && (excecao || (reposPorMes.get(s.date.slice(0, 7)) || 0) < REPO_MAX_MES)
       && !semVaga(s, ocupadas.get(s.id) || 0))
     .map(s => ({ id: s.id, date: s.date, time: s.time, unit: s.unit, free: (s.capacity || 1) - (ocupadas.get(s.id) || 0) }));
 }
 
 // Painel e portal usam a mesma validação e gravam aula e crédito juntos.
-async function marcarReposicao(client, slotId) {
+async function marcarReposicao(client, slotId, { excecao = false } = {}) {
   const id = Number(slotId);
   if (!Number.isInteger(id) || id <= 0) throw Object.assign(new Error("Escolha um horário válido."), { code: 400 });
   for (let tentativa = 0; ; tentativa++) {
     try {
-      return await prisma.$transaction(db => consumirCreditoReposicao(db, client, id));
+      return await prisma.$transaction(db => consumirCreditoReposicao(db, client, id, excecao));
     } catch (e) {
       if (e.code !== "P2034") throw e;
       if (tentativa >= 2)
@@ -778,7 +787,7 @@ async function marcarReposicao(client, slotId) {
   }
 }
 
-async function consumirCreditoReposicao(db, cadastro, slotId) {
+async function consumirCreditoReposicao(db, cadastro, slotId, excecao) {
   const atual = await db.client.findUnique({ where: { id: cadastro.id } });
   if (!atual) throw Object.assign(new Error("Aluno não encontrado."), { code: 404 });
   const client = { ...cadastro, ...atual };
@@ -825,7 +834,10 @@ async function consumirCreditoReposicao(db, cadastro, slotId) {
   if (impedimento) throw Object.assign(new Error(impedimento.motivo), { code: 409, codigo: impedimento.codigo });
   // Teto de reposições dentro do mês da aula escolhida
   const compAula = slot.date.slice(0, 7);
-  if ((await reposicoesNoMes(client, compAula, db)) >= REPO_MAX_MES)
+  const noLimite = (await reposicoesNoMes(client, compAula, db)) >= REPO_MAX_MES;
+  if (excecao && (compAula !== t.slice(0, 7) || !noLimite))
+    throw Object.assign(new Error("A exceção vale para turmas deste mês quando a aluna já atingiu o limite de reposições."), { code: 409 });
+  if (!excecao && noLimite)
     throw Object.assign(
       new Error(`Você já tem ${REPO_MAX_MES} aulas de reposição marcadas em ${compPorExtenso(compAula)}. Escolha uma data do mês seguinte ou chame a gente no WhatsApp.`),
       { code: 409 }
@@ -849,10 +861,12 @@ async function consumirCreditoReposicao(db, cadastro, slotId) {
       seriesId: null,
     },
   });
-  await db.makeupCredit.update({
-    where: { id: credito.id },
+  const consumo = await db.makeupCredit.updateMany({
+    where: { id: credito.id, usedBookingId: null },
     data: { usedBookingId: booking.id, usedAt: t },
   });
+  if (!consumo.count) throw Object.assign(new Error("A agenda foi atualizada. Confira os créditos e tente novamente."), { code: "P2034" });
+  if (excecao) await db.$recordMakeupException(booking, client.id, credito.id);
   return booking;
 }
 
@@ -7644,12 +7658,49 @@ app.post("/api/clients/:id/matricula/refund", wrap(async (req, res) => {
 
 // Saldo, histórico e (quando solicitados) horários de reposição pelo painel.
 app.get("/api/clients/:id/makeup", wrap(async (req, res) => {
+  const excecao = req.query.horarios === "excecao";
+  const podeAutorizar = podeAutorizarExcecaoReposicao(req.admin);
+  if (excecao && !podeAutorizar) return res.status(403).json({ error: "Somente a Inêz pode autorizar a exceção de reposição." });
   const client = await prisma.client.findUnique({ where: { id: Number(req.params.id) } });
   if (!client) return res.status(404).json({ error: "Aluno não encontrado." });
   await bindPortalBookingScope(prisma, client, { allowUniqueName: true });
-  const resumo = await resumoReposicao(client);
-  if (req.query.horarios === "1") resumo.horarios = await horariosReposicao(client, resumo);
-  res.json(resumo);
+  const resumo = await resumoReposicao(client, { detalhar: true });
+  const [horarios, excecoes] = await Promise.all([
+    excecao || req.query.horarios === "1" ? horariosReposicao(client, resumo, { excecao }) : null,
+    resumo.mes.aulas.length ? prisma.dataAudit.findMany({
+      where: { entity: "makeupException", clientId: client.id, competencia: resumo.mes.competencia },
+      select: { entityId: true },
+    }) : [],
+  ]);
+  const idsExcecao = new Set(excecoes.map(item => item.entityId));
+  resumo.mes.aulas = resumo.mes.aulas.map(aula => ({ ...aula, excecao: idsExcecao.has(aula.id) }));
+  res.json({ ...resumo, podeAutorizar, ...(horarios && { horarios }) });
+}));
+
+app.get("/api/makeup/limite", wrap(async (_req, res) => {
+  const hoje = todayISO();
+  const competencia = hoje.slice(0, 7);
+  const emAberto = creditoValido(hoje);
+  const alunas = await prisma.client.findMany({
+    where: { plan: "mensalista", makeups: { some: emAberto } },
+    select: { id: true, name: true, phone: true, plan: true, status: true, matriculaStatus: true, makeups: { where: emAberto } },
+  });
+  const candidatas = await Promise.all(alunas.map(async (aluna) => {
+    if (!(await elegivelReposicao(aluna)).ok) return null;
+    try {
+      await bindPortalBookingScope(prisma, aluna, { allowUniqueName: true });
+    } catch (erro) {
+      if (erro.status === 403) return null;
+      throw erro;
+    }
+    const marcadas = await reposicoesNoMes(aluna, competencia);
+    if (marcadas < REPO_MAX_MES) return null;
+    const revogados = await creditosComAulaDeVolta(aluna, aluna.makeups);
+    const validades = aluna.makeups.filter(credito => !revogados.has(credito.id)).map(credito => credito.expiresOn).sort();
+    if (!validades.length) return null;
+    return { clientId: aluna.id, marcadas, saldo: validades.length, proximoVencimento: validades[0] };
+  }));
+  res.json({ competencia, maxPorMes: REPO_MAX_MES, alunas: candidatas.filter(Boolean) });
 }));
 
 /* Reposições duplicadas: lista (GET) e limpa (POST) as aulas de reposição
@@ -7796,13 +7847,19 @@ app.post("/api/madrinhas/:id/presentear", wrap(async (req, res) => {
   res.json(r);
 }));
 
-// Marcar reposição em nome da aluna — body { slotId }
+// Marcar em nome da aluna. Somente a conta da Inêz pode autorizar uma exceção.
 app.post("/api/clients/:id/makeup-book", wrap(async (req, res) => {
+  const excecao = req.body?.excecao === true;
+  if (excecao) {
+    if (!podeAutorizarExcecaoReposicao(req.admin)) return res.status(403).json({ error: "Somente a Inêz pode autorizar a exceção de reposição." });
+    const motivo = typeof req.body.motivo === "string" ? req.body.motivo.trim() : "";
+    if (motivo.length < 3 || motivo.length > 500) return res.status(400).json({ error: "Informe o motivo da exceção (de 3 a 500 caracteres)." });
+  }
   const client = await prisma.client.findUnique({ where: { id: Number(req.params.id) } });
   if (!client) return res.status(404).json({ error: "Aluno não encontrado." });
   await bindPortalBookingScope(prisma, client, { allowUniqueName: true });
   try {
-    res.json(await marcarReposicao(client, req.body?.slotId));
+    res.json(await marcarReposicao(client, req.body?.slotId, { excecao }));
   } catch (e) {
     if (!Number.isInteger(e.code)) throw e;
     res.status(e.code).json({ error: e.message, codigo: e.codigo });
