@@ -4569,10 +4569,14 @@ async function cobrancaDoPacote(clientId, comp) {
     const cob = meses.find((m) => m.papel === "cobranca");
     if (!cob || !meses.some((m) => m.comp === comp)) continue;
     const inv = await prisma.invoice.findFirst({ where: { clientId, competencia: cob.comp } });
+    /* O limite é o fim da campanha. Prorrogada, vale o fim novo também para quem
+       já usou o código; encurtada, quem já usou fica com o prazo que recebeu. */
+    const fimAgora = limiteDoPacote(u.voucher);
+    const limite = [cob.limite, fimAgora].filter(Boolean).sort().pop() || null;
     return {
       uso: u, meses, comp: cob.comp, invoice: inv, vence: cob.vence || null,
       // Na matrícula o pacote já nasce pago: o limite só importa a quem já estuda.
-      limite: u.contexto === "mensalidade" ? cob.limite || limiteDoPacote(u.voucher) : null,
+      limite: u.contexto === "mensalidade" ? limite : null,
       paga: inv?.status === "pago", pagoEm: inv?.paidAt ? String(inv.paidAt).slice(0, 10) : null,
     };
   }
@@ -4661,6 +4665,53 @@ async function rodadaPacotesVencidos() {
   }
   if (caidos) console.log(`[pacote] ${caidos} pacote(s) não pago(s) até o fim da campanha foram cancelados.`);
 }
+/* Campanha PRORROGADA: quem já tinha usado o código e perdeu o pacote só
+   porque o prazo antigo acabou ganha o pacote de volta, sem digitar o código
+   de novo (Vitor, 01/12/2026 — prorrogar não pode prejudicar quem já usou).
+   O Pix do pacote vence no fim novo. Se não der para devolver (mensalidade da
+   cobrança já paga pelo valor normal, aluna inativa...), fica anotado na ficha
+   para a escola resolver. Devolve quantos pacotes voltaram. */
+async function devolverPacotesDaProrrogacao(v) {
+  const hoje = todayISO();
+  if (!temPacote(v) || !v.ativo || !v.fim || v.fim < hoje) return 0;
+  const usos = await prisma.voucherUso.findMany({
+    where: { voucherId: v.id, status: "expirado", contexto: "mensalidade", clientId: { not: null } },
+    orderBy: { id: "asc" },
+  });
+  let voltaram = 0;
+  for (const uso of usos) {
+    const client = await prisma.client.findUnique({ where: { id: uso.clientId } });
+    const naoDeu = async (motivo) => {
+      if (client) await anotarNaFicha(client.id,
+        `⚠️ ${fmtDiaBR(hoje)}: a campanha ${v.codigo} foi prorrogada até ${fmtDiaBR(v.fim)}, mas o pacote que caiu no prazo antigo não pôde voltar sozinho — ${motivo}. Resolva com a aluna.`);
+      console.log(`[pacote] prorrogação ${v.codigo}: uso ${uso.id} (${uso.nome}) não voltou — ${motivo}.`);
+    };
+    if (!client || client.plan !== "mensalista" || client.status === "cancelado") { await naoDeu("a aluna não está como mensalista ativa"); continue; }
+    const recusa = motivoRecusa(v, {
+      hoje, usados: await contarUsosVoucher(v.id), contexto: "mensalidade", freq: client.weeklyFreq, unidade: client.unit,
+    });
+    if (recusa) { await naoDeu(recusa.replace(/\s*💚$/, "")); continue; }
+    try {
+      const r = await gravarPacote(client, v, { gerarAgora: true, uso, vence: v.fim });
+      const cobInv = await prisma.invoice.findFirst({ where: { clientId: client.id, competencia: r.pac.cobranca } });
+      await prisma.voucherUso.update({
+        where: { id: uso.id },
+        data: { meses: JSON.stringify(r.meses), descontoCents: r.descontoCents, invoiceId: cobInv?.id || null, status: "confirmado" },
+      });
+      // aula de presente recolhida quando o pacote caiu volta junto
+      await prisma.extraPass.updateMany({ where: { voucherUsoId: uso.id, status: "cancelado" }, data: { status: "pago" } });
+      await anotarNaFicha(client.id,
+        `🔁 ${fmtDiaBR(hoje)}: a campanha ${v.codigo} foi prorrogada até ${fmtDiaBR(v.fim)} e o pacote que tinha caído no prazo antigo voltou — ${r.desc}. ` +
+        `Valor do pacote: ${moedaBR(r.valor)}, na mensalidade de ${nomeMes(r.pac.cobranca)}, para pagar até ${fmtDiaBR(v.fim)}.`);
+      console.log(`[pacote] prorrogação ${v.codigo}: pacote de ${uso.nome} (uso ${uso.id}) voltou, Pix até ${v.fim}.`);
+      voltaram++;
+    } catch (e) {
+      await naoDeu(String(e.message || e).replace(/\s*Fale com a gente no WhatsApp\.?\s*💚?$/, ""));
+    }
+  }
+  return voltaram;
+}
+
 const dispararPacotesVencidos = () => rodadaPacotesVencidos().catch((e) => console.warn("[pacote vencido]", e.message));
 setInterval(dispararPacotesVencidos, 60 * 60 * 1000);
 setTimeout(dispararPacotesVencidos, 30_000);
@@ -4685,7 +4736,7 @@ async function resumoDoPacote(client, v) {
   };
 }
 
-async function gravarPacote(client, v, { gerarAgora = false, uso = null } = {}) {
+async function gravarPacote(client, v, { gerarAgora = false, uso = null, vence: venceForcado = null } = {}) {
   const pac = mesesDoPacote(v);
   const invs = await prisma.invoice.findMany({
     where: { clientId: client.id, competencia: { in: pac.todos }, status: { not: "cancelado" } },
@@ -4705,7 +4756,7 @@ async function gravarPacote(client, v, { gerarAgora = false, uso = null } = {}) 
   for (const c of pac.gratis) descontoCents += Math.round((await valorDaCompetencia(client, c)) * 100);
 
   const desc = descricaoDoPacote(v);
-  const vence = resumo.vencimento;
+  const vence = venceForcado || resumo.vencimento;
   const meses = [];
   for (const comp of pac.todos) {
     const ehCob = comp === pac.cobranca;
@@ -5073,7 +5124,14 @@ app.patch("/api/vouchers/:id", wrap(async (req, res) => {
       return res.status(409).json({ error: `Já existe uma campanha com o código ${dados.codigo}.` });
   }
   const v = await prisma.voucher.update({ where: { id: atual.id }, data: dados });
-  res.json(await resumoCampanha(v));
+  /* Prorrogou? Quem perdeu o pacote no prazo antigo ganha de volta. Roda em
+     todo salvamento (não só quando a data muda): pacote só cai depois do prazo,
+     e a campanha valendo até hoje ou depois quer dizer que o prazo foi esticado
+     — assim, salvar de novo também resolve. */
+  let pacotesDevolvidos = 0;
+  try { pacotesDevolvidos = await devolverPacotesDaProrrogacao(v); }
+  catch (e) { console.warn(`[pacote] prorrogação ${v.codigo}: ${e.message}`); }
+  res.json({ ...(await resumoCampanha(v)), pacotesDevolvidos });
 }));
 
 // Só apaga campanha que nunca foi usada; usada, ela é pausada (o histórico fica).

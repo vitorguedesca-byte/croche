@@ -299,6 +299,11 @@ export function CampanhaForm({ campanha }) {
       };
       const salva = campanha ? await api.vouchers.update(campanha.id, corpo) : await api.vouchers.create(corpo);
       toast(campanha ? "Campanha salva." : "Campanha criada! 🎟️");
+      // prorrogou: quem tinha perdido o pacote no prazo antigo ganhou de volta
+      if (salva?.pacotesDevolvidos > 0)
+        toast(salva.pacotesDevolvidos === 1
+          ? "1 aluna que tinha perdido o pacote no prazo antigo ganhou o pacote de volta (veja a ficha dela)."
+          : `${salva.pacotesDevolvidos} alunas que tinham perdido o pacote no prazo antigo ganharam o pacote de volta (veja as fichas).`);
       avisarLista();
       if (divulgar && canAccess("whatsapp", 2)) {
         // a mesma janela do Disparo, já com o texto da campanha — e ligada a ela
