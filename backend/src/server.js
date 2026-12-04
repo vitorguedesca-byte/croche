@@ -4075,11 +4075,25 @@ app.post("/api/clients/:id/invoice", wrap(async (req, res) => {
    Não afeta as cobranças dos meses seguintes — mas fecha o QR DESTE mês no
    banco: paga por fora, ele não pode continuar pagável (ver fecharCobrancas). */
 app.post("/api/invoices/:id/pay", wrap(async (req, res) => {
-  const manual = req.body?.manual !== false;
-  const inv = await prisma.invoice.update({
-    where: { id: Number(req.params.id) },
-    data: { status: "pago", paidAt: req.body?.paidAt || todayISO(), baixaManual: manual },
-  });
+  const id = Number(req.params.id);
+  const { pacoteUsoId, forma, paidAt } = req.body || {};
+  let inv;
+  try {
+    const pagamento = pacoteUsoId == null ? null : pagamentoPorFora({ data: paidAt, forma });
+    const where = pagamento ? await filtroBaixaDePacote(id, pacoteUsoId, pagamento.data) : { id };
+    inv = await prisma.invoice.update({
+      where,
+      data: {
+        status: "pago", paidAt: pagamento?.data || paidAt || todayISO(),
+        baixaManual: !!pagamento || req.body?.manual !== false,
+      },
+    });
+  } catch (e) {
+    if (pacoteUsoId == null) throw e;
+    if (e.code === "P2025") return res.status(409).json({ error: "A cobrança do pacote foi alterada ou já está quitada. Atualize a tela." });
+    if (!Number.isInteger(e.code)) throw e;
+    return res.status(e.code).json({ error: e.message });
+  }
   await fecharPixDaMensalidade(inv, "baixa manual");
   res.json(inv);
 }));
@@ -5031,6 +5045,25 @@ async function quitarPacotePorFora(client, r, inv, { data, forma }) {
   return quitada;
 }
 
+/* Baixa da cobrança que já foi gerada com o pacote. O filtro também é usado
+   na escrita para preservar uma alteração ou baixa feita em outro atendimento. */
+async function filtroBaixaDePacote(id, usoId, data) {
+  if (!Number.isSafeInteger(usoId) || usoId < 1) throw erroVoucher("Uso do pacote inválido.", 400);
+  const uso = await prisma.voucherUso.findUnique({ where: { id: usoId }, include: { voucher: true } });
+  const mes = uso && JSON.parse(uso.meses || "[]").find((m) => m.papel === "cobranca");
+  if (!mes || !uso.clientId || uso.contexto !== "mensalidade" || uso.status !== "confirmado" || (uso.invoiceId && uso.invoiceId !== id)) {
+    throw erroVoucher("A cobrança já não corresponde a um pacote em aberto.");
+  }
+  const limite = [mes.limite, limiteDoPacote(uso.voucher)].filter(Boolean).sort().pop();
+  if ((uso.voucher.inicio && data < uso.voucher.inicio) || (limite && data > limite)) {
+    throw erroVoucher("A data do pagamento precisa estar dentro do período da campanha.", 400);
+  }
+  return {
+    id, clientId: uso.clientId, competencia: mes.comp, status: "pendente", amountCents: mes.depois,
+    descricao: { startsWith: `Pacote ${uso.voucher.codigo}:` },
+  };
+}
+
 /* Desfaz um uso (só a escola). Os meses que ganharam preço do voucher voltam
    ao que eram — menos mês já pago (dinheiro que entrou não se reescreve) e mês
    cujo preço alguém mexeu depois (não piso no ajuste de ninguém). O Pix que já
@@ -5240,9 +5273,15 @@ app.post("/api/vouchers/usos/:id/premio", wrap(async (req, res) => {
 /* Pagamento por fora informado pela Inêz: data (não no futuro) e forma. */
 function pagamentoPorFora(b) {
   if (!b) return null;
-  const data = /^\d{4}-\d{2}-\d{2}$/.test(String(b.data || "")) ? String(b.data) : todayISO();
+  const data = typeof b.data === "string" ? b.data : "";
+  const dia = new Date(`${data}T00:00:00Z`);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(data) || !Number.isFinite(dia.getTime()) || dia.toISOString().slice(0, 10) !== data) {
+    throw erroVoucher("Informe a data do pagamento.", 400);
+  }
   if (data > todayISO()) throw erroVoucher("A data do pagamento não pode ser no futuro.", 400);
-  return { data, forma: String(b.forma || "por fora").trim().slice(0, 40) || "por fora" };
+  const forma = typeof b.forma === "string" ? b.forma.trim() : "";
+  if (!forma || forma.length > 40) throw erroVoucher("Informe a forma do pagamento.", 400);
+  return { data, forma };
 }
 
 /* Prévia para a tela da campanha: quanto o pacote dá para ESTA aluna, antes

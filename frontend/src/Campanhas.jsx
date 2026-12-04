@@ -4,7 +4,7 @@ import { useStore } from "./store.jsx";
 import { Modal, Select, useModal } from "./ui.jsx";
 import { Chave } from "./Config.jsx";
 import { api, canAccess } from "./api.js";
-import { money, fmtDate, compLabel } from "./helpers.js";
+import { money, fmtDate, compLabel, faturaDaComp, todayISO } from "./helpers.js";
 import { CriarTemplate } from "./Disparo.jsx";
 import { FORMAS_PAGAMENTO } from "./modals.jsx";
 
@@ -554,6 +554,46 @@ export function CampanhaForm({ campanha }) {
 }
 
 /* ===================== Quem usou (janela) ===================== */
+function ReceberPacote({ uso, invoice, onVoltar, onPago }) {
+  const { run } = useStore();
+  const [forma, setForma] = useState("");
+  const [data, setData] = useState("");
+  const [salvando, setSalvando] = useState(false);
+  const hoje = todayISO();
+
+  const salvar = async () => {
+    if (!forma || !data || data > hoje || salvando) return;
+    setSalvando(true);
+    try {
+      await run(api.payInvoice(invoice.id, {
+        pacoteUsoId: uso.id, forma, paidAt: data,
+        motivo: `Pacote pago por fora (${forma})`,
+      }));
+      toast("Pagamento do pacote registrado.", "success");
+      onPago();
+    } catch { /* o painel já exibe o erro */ }
+    finally { setSalvando(false); }
+  };
+
+  return <Modal title="Registrar pagamento por fora" subheader={<div>{uso.nome} · {money(invoice.amountCents / 100)}</div>}
+    footer={<>
+      <button className="btn ghost" onClick={onVoltar} disabled={salvando}>Voltar</button>
+      <button className="btn" data-access="financeiro:2" disabled={!forma || !data || data > hoje || salvando} onClick={salvar}>
+        {salvando ? "Registrando…" : "Dar baixa no pacote"}
+      </button>
+    </>}>
+    <p>O valor recebido quita a cobrança do pacote lançada em {compLabel(invoice.competencia)}.</p>
+    <div className="row2">
+      <div className="field"><label htmlFor="forma-pacote">Forma de pagamento</label>
+        <Select id="forma-pacote" value={forma} onChange={setForma} options={FORMAS_PAGAMENTO} disabled={salvando} />
+      </div>
+      <div className="field"><label htmlFor="data-pacote">Data do pagamento</label>
+        <input id="data-pacote" type="date" value={data} max={hoje} required disabled={salvando} onChange={(e) => setData(e.target.value)} />
+      </div>
+    </div>
+  </Modal>;
+}
+
 function UsosDaCampanha({ campanha: c }) {
   const { data, reload } = useStore();
   const { close } = useModal();
@@ -562,20 +602,22 @@ function UsosDaCampanha({ campanha: c }) {
   /* Pacote pago por fora (dinheiro, Pix direto para a escola): aplica e já dá
      a baixa — a mensalidade do pacote nasce quitada, sem Pix. */
   const [porFora, setPorFora] = useState(false);
-  const [forma, setForma] = useState("Dinheiro");
-  const [dataPg, setDataPg] = useState(() => new Date().toLocaleDateString("sv-SE"));
+  const [forma, setForma] = useState("");
+  const [dataPg, setDataPg] = useState(() => todayISO());
+  const [recebimento, setRecebimento] = useState(null);
   const [previa, setPrevia] = useState(null);
   const [erroPrevia, setErroPrevia] = useState("");
+  const dadosPorForaCompletos = !!(forma && dataPg && dataPg <= todayISO());
   useEffect(() => {
     setPrevia(null); setErroPrevia("");
-    if (!aluna || !c.pacoteInicio) return;
+    if (!aluna || !c.pacoteInicio || (porFora && !dadosPorForaCompletos)) return;
     let vivo = true;
     // pago por fora: a campanha é conferida no dia do pagamento
     api.vouchers.previaNaAluna(aluna, c.codigo, porFora ? { data: dataPg, forma } : null)
       .then((r) => { if (vivo) setPrevia(r); })
       .catch((e) => { if (vivo) setErroPrevia(e.message); });
     return () => { vivo = false; };
-  }, [aluna, c.id, porFora, dataPg]);
+  }, [aluna, c.id, c.codigo, c.pacoteInicio, porFora, forma, dataPg, dadosPorForaCompletos]);
 
   const carregar = async () => {
     try { setUsos(await api.vouchers.usos(c.id)); }
@@ -593,6 +635,7 @@ function UsosDaCampanha({ campanha: c }) {
     const cli = (data?.clients || []).find((x) => x.id === aluna);
     if (!cli) return toast.error("Escolha a aluna.");
     const fora = !!c.pacoteInicio && porFora;
+    if (fora && (!dadosPorForaCompletos || !previa)) return;
     const valorTxt = previa?.pacote ? ` (${money(previa.pacote.valor)})` : "";
     const ok = await confirmModal({
       title: fora ? "Aplicar e dar baixa" : "Aplicar código",
@@ -612,7 +655,7 @@ function UsosDaCampanha({ campanha: c }) {
           ? `Pacote de ${cli.name} pago por fora: ${money(r.pacote.valor)} quitado na mensalidade de ${r.pacote.texto.cobranca}.`
           : `Pacote aplicado para ${cli.name}: ${money(r.pacote.valor)} na mensalidade de ${r.pacote.texto.cobranca}.`)
         : `Código aplicado para ${cli.name}${r.meses?.length ? ` — ${r.meses.length} mês(es) com desconto` : ""}.`);
-      setAluna(""); setPorFora(false);
+      setAluna(""); setPorFora(false); setForma(""); setDataPg(todayISO());
       carregar(); reload?.(); avisarLista();
     } catch (e) { toast.error(e.message); }
   };
@@ -670,6 +713,9 @@ Cada uma escolhe o horário pelo portal, sem pagar.`,
     } catch (e) { toast.error(e.message); }
   };
 
+  if (recebimento) return <ReceberPacote {...recebimento} onVoltar={() => setRecebimento(null)}
+    onPago={() => { setRecebimento(null); avisarLista(); }} />;
+
   return (
     <Modal size="md" title={`Usos do código ${c.codigo}`}
       subheader={<div className="day-sub">{c.nome} · {c.usos.usados}{c.limiteUsos != null ? ` de ${c.limiteUsos}` : ""} uso(s)</div>}
@@ -686,7 +732,7 @@ Cada uma escolhe o horário pelo portal, sem pagar.`,
             <div className="help" style={{ marginTop: "-.3rem", marginBottom: ".6rem", color: erroPrevia ? "var(--danger)" : undefined }}>
               {erroPrevia || (previa?.pacote
                 ? <>Pacote para ela: <b>{money(previa.pacote.valor)}</b> ({previa.pacote.texto.pagos}). Volta ao normal em {previa.pacote.texto.volta}.</>
-                : "Calculando o valor do pacote...")}
+                : porFora && !dadosPorForaCompletos ? "Informe a forma e a data do pagamento." : "Calculando o valor do pacote...")}
             </div>
           )}
           {c.pacoteInicio && (
@@ -703,13 +749,13 @@ Cada uma escolhe o horário pelo portal, sem pagar.`,
                   </div>
                   <div className="field">
                     <label>Data do pagamento</label>
-                    <input type="date" value={dataPg} max={new Date().toLocaleDateString("sv-SE")} onChange={(e) => setDataPg(e.target.value)} />
+                    <input type="date" value={dataPg} max={todayISO()} onChange={(e) => setDataPg(e.target.value)} />
                   </div>
                 </div>
               )}
             </>
           )}
-          <button data-access="campanhas:2" className="btn sec sm" onClick={aplicar} disabled={!aluna || (porFora && !!erroPrevia)}>
+          <button data-access="campanhas:2" className="btn sec sm" onClick={aplicar} disabled={!aluna || (porFora && (!dadosPorForaCompletos || !previa || !!erroPrevia))}>
             {c.pacoteInicio && porFora ? "✓ Aplicar e dar baixa" : "Aplicar código"}
           </button>
           <div className="help">Para quando ela mandar o código pelo WhatsApp{c.pacoteInicio ? " ou pagar o pacote direto na escola" : ""}.</div>
@@ -731,6 +777,11 @@ Cada uma escolhe o horário pelo portal, sem pagar.`,
             <tbody>
               {usos.map((u, i) => {
                 const [cor, txt] = USO_STATUS[u.status] || ["b-muted", u.status];
+                const mesPacote = u.status === "confirmado" && u.contexto === "mensalidade" && u.meses?.find((mes) => mes.papel === "cobranca");
+                const fatura = mesPacote && faturaDaComp(data?.invoices, u.clientId, mesPacote.comp);
+                const pacote = fatura?.descricao?.startsWith(`Pacote ${c.codigo}:`) ? fatura : null;
+                const emAberto = pacote?.status === "pendente";
+                const pago = pacote?.status === "pago";
                 return (
                   <tr key={u.id}>
                     <td data-l="#">{i + 1}º</td>
@@ -744,9 +795,16 @@ Cada uma escolhe o horário pelo portal, sem pagar.`,
                       {u.meses?.length > 0 && <div className="cli-sub">{u.meses.map((m) => `${compLabel(m.comp)}: ${money(m.depois / 100)}`).join(" · ")}</div>}
                       {u.aulas?.total > 0 && <div className="cli-sub">🎁 {u.aulas.total} aula(s) de presente · {u.aulas.marcadas} marcada(s)</div>}
                     </td>
-                    <td data-l="Situação"><span className={`badge ${cor}`}>{txt}</span></td>
+                    <td data-l="Situação"><span className={`badge ${emAberto ? "b-warn" : cor}`}>
+                      {emAberto ? "Pacote em aberto" : pago ? "Pacote pago" : txt}
+                    </span></td>
                     <td data-l="">
                       <div style={{ display: "flex", gap: ".35rem", flexWrap: "wrap", justifyContent: "flex-end" }}>
+                        {emAberto && canAccess("financeiro", 2) && (
+                          <button className="btn sec sm" data-access="financeiro:2" onClick={() => setRecebimento({ uso: u, invoice: pacote })}>
+                            Registrar pagamento por fora
+                          </button>
+                        )}
                         {c.premio && u.status === "confirmado" && (
                           <button data-access="campanhas:2" className={`btn sm ${u.premioEntregueAt ? "ghost" : "sec"}`} onClick={() => premio(u)}>
                             {u.premioEntregueAt ? `🎁 Entregue ${fmtDate(u.premioEntregueAt)}` : "🎁 Marcar entregue"}
