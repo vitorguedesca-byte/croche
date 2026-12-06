@@ -71,6 +71,7 @@ import {
 import { padronizarNome } from "./nomes.js";
 import { criarMadrinhas } from "./madrinha.js";
 import { classificarFicha } from "./classificaFicha.js";
+import { criarGradeContinua } from "./gradeContinua.js";
 import {
   normalizarCodigo,
   motivoRecusa,
@@ -278,8 +279,8 @@ const eventosAluna = criarRegistroEventos(prisma);
 const portalAuth = createPortalAuth({ prisma, clientByCpf, canEnter: clientPodeAcessarPortal, safeClient: c => safeClient(c), onEvent: eventosAluna.registrar });
 app.use(portalAuth.router);
 app.use("/api/portal/:key", portalAuth.requireSession);
-
 app.use(eventosAluna.middleware);
+
 // "hoje" pelo relógio de Brasília (o servidor pode rodar em UTC): com
 // toISOString, das 21h à meia-noite o dia já virava e as aulas da noite eram
 // tratadas como passadas. ('sv-SE' formata como YYYY-MM-DD.)
@@ -6988,7 +6989,6 @@ async function liberarAula(client, b, extra = {}, opts = {}) {
   const r = await liberarAulaERegras(client, b, opts);
   if (!r.credito && !r.devolvido && r.motivo)
     await prisma.booking.update({ where: { id: b.id }, data: { creditoMotivo: r.motivo.slice(0, 300) } });
-  return r;
   // Fica na linha do tempo da ficha com o resultado, venha do portal, do painel ou do WhatsApp.
   const motivoDela = extra.absenceReason && !/^Aula desmarcada em lote/.test(extra.absenceReason) ? `Motivo dela: "${extra.absenceReason}"` : null;
   const resultado = r.credito
@@ -7001,6 +7001,7 @@ async function liberarAula(client, b, extra = {}, opts = {}) {
     motivo: [motivoDela, resultado].filter(Boolean).join(" · "),
     bookingId: b.id, refDate: b.date, refTime: b.time,
   });
+  return r;
 }
 
 /* O que liberar esta aula AGORA vai dar, sem mexer em nada — a prévia que o
@@ -7200,6 +7201,36 @@ async function criarGradeInicial12Meses(client, slotsBase) {
     meses: 12,
   };
 }
+
+/* A grade da fixa não acaba mais: uma vez por dia, a rodada empurra cada
+   horário vivo para manter 12 meses à frente, com as mesmas regras da grade
+   inicial. Ver gradeContinua.js. */
+const gradeContinua = criarGradeContinua({
+  prisma, todayISO, addDays, addMonthsISO, hhmm, haChoque, feriadoNoDia, situacaoNaTurma,
+  turmaFechada, occupancy, profFor, bookingWhere, podeReplicarMensalista, PGTO_PLANO,
+  capacidadePadrao: () => SETTINGS.capacidadePadrao,
+  uuid: () => crypto.randomUUID(),
+});
+let ultimoDiaGradeContinua = null;
+let estendendoGrades = false;
+async function rodadaGradeContinua() {
+  const hoje = todayISO();
+  if (estendendoGrades || ultimoDiaGradeContinua === hoje) return;
+  estendendoGrades = true;
+  try {
+    await withAuditContext(
+      { actor: "Grade contínua (automática)", source: "sistema" },
+      () => gradeContinua.estenderGrades({ hoje }),
+    );
+    ultimoDiaGradeContinua = hoje;
+  } catch (e) {
+    console.warn("[grade contínua]", e.message); // falhou: a próxima hora tenta de novo
+  } finally {
+    estendendoGrades = false;
+  }
+}
+setInterval(rodadaGradeContinua, 60 * 60 * 1000);
+setTimeout(rodadaGradeContinua, 90_000);
 
 // Converte a aluna em mensalista: define o plano, registra/gera as mensalidades
 // e, quando ela escolhe a grade, replica os padrões por 12 meses. Lança { code }.
@@ -7732,6 +7763,27 @@ app.get("/api/clients/:id/makeup", wrap(async (req, res) => {
   res.json({ ...resumo, podeAutorizar, ...(horarios && { horarios }) });
 }));
 
+/* Linha do tempo da aluna: o que ela fez, o que a escola fez, o que o sistema
+   fez e por quê — ver historicoAluna.js. `desde` ('YYYY-MM-DD') abre a janela;
+   o padrão são os últimos 90 dias. Valores em dinheiro só para quem vê
+   Financeiro ou Relatórios, como no resto do painel. */
+app.get("/api/clients/:id/historico", wrap(async (req, res) => {
+  const client = await prisma.client.findUnique({ where: { id: Number(req.params.id) } });
+  if (!client) return res.status(404).json({ error: "Aluno não encontrado." });
+  await bindPortalBookingScope(prisma, client, { allowUniqueName: true });
+  const hoje = todayISO();
+  const desde = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.desde || "")) ? String(req.query.desde) : addDays(hoje, -90);
+  const resumo = client.plan === "mensalista" ? await resumoReposicao(client) : null;
+  const verValores = can(req.admin, "financeiro") || can(req.admin, "relatorios");
+  const r = await montarHistorico({
+    prisma, client, resumo, verValores, travaAtraso: !!SETTINGS.travaAtraso,
+    feriadoNoDia: (d, u) => feriadoNoDia(d, u) || "",
+    hoje, agora: agoraBR(), desde,
+  });
+  res.set("Cache-Control", "no-store");
+  res.json({ ...r, desde });
+}));
+
 app.get("/api/makeup/limite", wrap(async (_req, res) => {
   const hoje = todayISO();
   const competencia = hoje.slice(0, 7);
@@ -7763,27 +7815,6 @@ app.get("/api/makeup/limite", wrap(async (_req, res) => {
    ferramenta para arrumar o que uma replicação antiga tenha espalhado pelas
    semanas: o GET mostra antes de mexer, o POST cancela (não apaga, para o
    histórico continuar contando a verdade). */
-/* Linha do tempo da aluna: o que ela fez, o que a escola fez, o que o sistema
-   fez e por quê — ver historicoAluna.js. `desde` ('YYYY-MM-DD') abre a janela;
-   o padrão são os últimos 90 dias. Valores em dinheiro só para quem vê
-   Financeiro ou Relatórios, como no resto do painel. */
-app.get("/api/clients/:id/historico", wrap(async (req, res) => {
-  const client = await prisma.client.findUnique({ where: { id: Number(req.params.id) } });
-  if (!client) return res.status(404).json({ error: "Aluno não encontrado." });
-  await bindPortalBookingScope(prisma, client, { allowUniqueName: true });
-  const hoje = todayISO();
-  const desde = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.desde || "")) ? String(req.query.desde) : addDays(hoje, -90);
-  const resumo = client.plan === "mensalista" ? await resumoReposicao(client) : null;
-  const verValores = can(req.admin, "financeiro") || can(req.admin, "relatorios");
-  const r = await montarHistorico({
-    prisma, client, resumo, verValores, travaAtraso: !!SETTINGS.travaAtraso,
-    feriadoNoDia: (d, u) => feriadoNoDia(d, u) || "",
-    hoje, agora: agoraBR(), desde,
-  });
-  res.set("Cache-Control", "no-store");
-  res.json({ ...r, desde });
-}));
-
 app.get("/api/makeup/duplicadas", wrap(async (req, res) => {
   const { orfas } = await varrerReposicoesOrfas();
   res.json({ total: orfas.length, aulas: orfas });

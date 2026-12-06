@@ -35,24 +35,52 @@ function buildNotifications(data) {
   const out = [];
   const at = (b) => new Date(b.createdAt || t + "T00:00");
 
+  /* Uma grade fixa é UMA marcação, não uma por data (Vitor, 06/12/2026): ela
+     não tem fim (gradeContinua.js) e a rodada diária acrescenta datas novas a
+     grades antigas. Agrupa pela série; série que já tinha aula criada antes da
+     janela é só a grade andando — não é aula nova e não vira aviso. */
+  const criadaEm = new Map(); // série → createdAt mais antigo
+  data.bookings.forEach((b) => {
+    if (!b.seriesId || !b.createdAt) return;
+    const atual = criadaEm.get(b.seriesId);
+    if (!atual || b.createdAt < atual) criadaEm.set(b.seriesId, b.createdAt);
+  });
+  const DIA_TODO = ["todo domingo", "toda segunda", "toda terça", "toda quarta", "toda quinta", "toda sexta", "todo sábado"];
+  const porMarcacao = (lista, janela) => {
+    const grupos = new Map();
+    lista.forEach((b) => {
+      if (b.seriesId && daysSince(criadaEm.get(b.seriesId), t) > janela) return;
+      const k = b.seriesId ? `${b.seriesId}|${b.clientName}` : `b${b.id}`;
+      if (!grupos.has(k)) grupos.set(k, []);
+      grupos.get(k).push(b);
+    });
+    return [...grupos.entries()].map(([k, bs]) => {
+      const ord = bs.slice().sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
+      const b = ord[0];
+      const dow = new Date(`${b.date}T12:00:00Z`).getUTCDay();
+      return {
+        k, b,
+        sub: ord.length > 1
+          ? `${b.unit} · ${DIA_TODO[dow]} às ${b.time} · a partir de ${fmtDate(b.date)}`
+          : `${b.unit} · ${fmtDate(b.date)} às ${b.time}`,
+      };
+    });
+  };
+
   // 🆕 Aulas marcadas recentemente (últimos 7 dias)
-  data.bookings
-    .filter((b) => b.status !== "cancelada" && b.createdAt && daysSince(b.createdAt, t) <= 7)
-    .forEach((b) => out.push({
-      id: "mk" + b.id, event: true, icon: "📅", tone: "rgba(63,163,77,.14)",
+  porMarcacao(data.bookings.filter((b) => b.status !== "cancelada" && b.createdAt && daysSince(b.createdAt, t) <= 7), 7)
+    .forEach(({ k, b, sub }) => out.push({
+      id: "mk" + k, event: true, icon: "📅", tone: "rgba(63,163,77,.14)",
       title: `Nova aula marcada — ${b.clientName}`,
-      sub: `${b.unit} · ${fmtDate(b.date)} às ${b.time}`,
-      time: at(b), nav: (go) => go("marcacoes"),
+      sub, time: at(b), nav: (go) => go("marcacoes"),
     }));
 
   // ❌ Aulas canceladas recentemente (últimos 14 dias)
-  data.bookings
-    .filter((b) => b.status === "cancelada" && b.createdAt && daysSince(b.createdAt, t) <= 14)
-    .forEach((b) => out.push({
-      id: "cx" + b.id, event: true, icon: "❌", tone: "rgba(194,84,63,.14)",
+  porMarcacao(data.bookings.filter((b) => b.status === "cancelada" && b.createdAt && daysSince(b.createdAt, t) <= 14), 14)
+    .forEach(({ k, b, sub }) => out.push({
+      id: "cx" + k, event: true, icon: "❌", tone: "rgba(194,84,63,.14)",
       title: `Aula cancelada — ${b.clientName}`,
-      sub: `${b.unit} · ${fmtDate(b.date)} às ${b.time}`,
-      time: at(b), nav: (go) => go("marcacoes"),
+      sub, time: at(b), nav: (go) => go("marcacoes"),
     }));
 
   /* 💬 Mensagens no WhatsApp do robô que pedem gente (08/10/2026): aluna

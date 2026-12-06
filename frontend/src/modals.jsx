@@ -2465,6 +2465,8 @@ function atividadesDoAluno(data, c) {
   return out.sort((a, b) => b.d.localeCompare(a.d)).slice(0, 14);
 }
 
+const PROXIMAS_DIAS = 30;
+
 export function ClientProfile({ client, initialTab }) {
   const { data, run } = useStore();
   const { open, close } = useModal();
@@ -2473,9 +2475,16 @@ export function ClientProfile({ client, initialTab }) {
   const clientDigits = (c.phone || "").replace(/\D/g, "");
   const hist = data.bookings.filter((b) => b.clientName === c.name || (clientDigits && b.phone && b.phone.replace(/\D/g, "").endsWith(clientDigits.slice(-8)))).sort((a, b) => (b.date + b.time).localeCompare(a.date + a.time));
   const hasPaid = hist.some((b) => b.paid || b.status === "concluida" || (b.status === "confirmada" && b.paymentMethod)) || c.matriculaStatus === "paga" || c.matriculaStatus === "convertida";
-  const total = hist.filter((b) => b.status !== "cancelada").length;
-  const pago = hist.filter((b) => b.paid).reduce((s, b) => s + b.value, 0);
   const t = todayISO();
+  /* A grade da fixa não tem fim (gradeContinua.js): sempre há 12 meses de
+     aulas gravadas à frente. A ficha conta e lista só o que já aconteceu (até
+     hoje) — o futuro aparece no resumo dos Agendamentos e numa janela curta de
+     PROXIMAS_DIAS, para a escola alcançar a aula da semana que vem. */
+  const realizadas = hist.filter((b) => b.date <= t);
+  const proximasAulas = hist.filter((b) => b.date > t && b.date <= addDays(t, PROXIMAS_DIAS))
+    .sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
+  const total = realizadas.filter((b) => b.status !== "cancelada").length;
+  const pago = hist.filter((b) => b.paid).reduce((s, b) => s + b.value, 0);
   const futuras = hist.filter((b) => b.date >= t && b.status !== "cancelada");
   const agendamentos = data.bookings.filter((b) => b.clientName === c.name);
   const proxima = futuras.slice().sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time))[0];
@@ -2675,11 +2684,32 @@ export function ClientProfile({ client, initialTab }) {
         <div className="prof-panel">
           <div className="prof-panel-h"><b>📅 Agendamentos</b></div>
           <Agendamentos bookings={agendamentos} duracao={data.meta?.duracaoAulaMin} />
+          {proximasAulas.length ? (<>
+            <div className="prof-panel-h">
+              <b>🗓️ Próximas aulas</b>
+              <span className="cli-sub">próximos {PROXIMAS_DIAS} dias</span>
+            </div>
+            {proximasAulas.map((b) => {
+              const k = bookingKind(b);
+              return (
+                <div className="prof-hist" key={b.id} onClick={() => open(<ManageBooking booking={b} onBack={() => open(<ClientProfile client={client} initialTab="aulas" />)} />)}>
+                  <div style={{ minWidth: 0 }}>
+                    <div className="d">{fmtDateLong(b.date)} · {faixaHorario(b.time, data.meta?.duracaoAulaMin)}</div>
+                    <div className="s">{b.unit}</div>
+                  </div>
+                  <div className="r">
+                    {k && <span className={`badge ${k.cls}`}>{k.ic} {k.label}</span>}
+                    <StatusBadge status={b.status} />
+                  </div>
+                </div>
+              );
+            })}
+          </>) : null}
           <div className="prof-panel-h">
             <b>📋 Histórico de aulas</b>
-            <span className="cli-sub">{hist.length} no total</span>
+            <span className="cli-sub">{total} até hoje</span>
           </div>
-          {hist.length ? hist.map((b) => {
+          {realizadas.length ? realizadas.map((b) => {
             const k = bookingKind(b);
             return (
               <div className="prof-hist" key={b.id} onClick={() => open(<ManageBooking booking={b} onBack={() => open(<ClientProfile client={client} />)} />)}>
@@ -2698,6 +2728,7 @@ export function ClientProfile({ client, initialTab }) {
         </div>
       )}
 
+      {tab === "linha" && <HistoricoAluna clientId={c.id} />}
       {tab === "mens" && <MensalidadesPanel client={c} />}
       {tab === "auditoria" && <DataAudit clientId={c.id} />}
 
@@ -2728,7 +2759,6 @@ export function planoLabel(c, meta = {}) {
     <span className="badge b-info">{tipo === "escala" ? "🙋" : "📌"} {TIPO_MENSALISTA_LABEL[tipo]}</span>{" "}
     <span className="cli-sub">{money(valor)}/mês</span>
   </>);
-      {tab === "linha" && <HistoricoAluna clientId={c.id} />}
 }
 
 const MATRICULA_ROTULO = {
