@@ -1,0 +1,65 @@
+/* Linha do tempo da ficha — ver HistoricoAluna.jsx */
+.lt { display: flex; flex-direction: column; gap: .9rem; min-width: 0; }
+
+/* Como está agora */
+.lt-agora { background: var(--offwhite); border: 1px solid var(--line); border-radius: 12px; padding: .8rem .95rem; display: flex; flex-direction: column; gap: .55rem; }
+.lt-agora-h { display: flex; justify-content: space-between; align-items: center; gap: .5rem; color: var(--brown); }
+.lt-agora-it { display: grid; grid-template-columns: 14px 1fr; gap: .55rem; align-items: start; }
+.lt-dot { width: 10px; height: 10px; border-radius: 50%; margin-top: .38rem; background: var(--muted); }
+.lt-agora-it.tom-ok .lt-dot { background: var(--ok); }
+.lt-agora-it.tom-erro .lt-dot { background: var(--danger); }
+.lt-agora-it.tom-aviso .lt-dot { background: var(--warn); }
+.lt-agora-it.tom-info .lt-dot { background: var(--info); }
+.lt-agora-t { font-weight: 700; color: var(--ink); line-height: 1.3; }
+.lt-agora-it.tom-erro .lt-agora-t { color: var(--danger); }
+.lt-agora-d { color: var(--muted); font-size: .86rem; line-height: 1.4; margin-top: .1rem; }
+
+/* Filtros */
+.lt-ctrl { display: flex; flex-direction: column; gap: .5rem; }
+.lt-chips { display: flex; flex-wrap: wrap; gap: .35rem; }
+.lt-chip { border: 1px solid var(--line); background: #fff; color: var(--brown); border-radius: 999px; padding: .3rem .7rem; font: inherit; font-size: .8rem; cursor: pointer; }
+.lt-chip span { color: var(--muted); font-size: .74rem; margin-left: .15rem; }
+.lt-chip.on { background: var(--brown); border-color: var(--brown); color: #fff; }
+.lt-chip.on span { color: rgba(255,255,255,.75); }
+.lt-chip.prob:not(.on) { border-color: rgba(194,84,63,.35); color: var(--danger); }
+.lt-busca { padding: .45rem .65rem; border: 1px solid var(--line); border-radius: 8px; font: inherit; font-size: .85rem; background: #fff; color: inherit; }
+
+.lt-legenda { display: flex; flex-wrap: wrap; gap: .3rem; }
+.lt-erro { color: var(--danger); margin: 0; }
+
+/* Quem fez */
+.lt-quem { display: inline-flex; align-items: center; gap: .2rem; border-radius: 999px; padding: .08rem .5rem; font-size: .72rem; font-weight: 600; white-space: nowrap; }
+.q-aluna { background: rgba(194,113,79,.13); color: #9a4e2f; }
+.q-escola { background: rgba(94,74,56,.12); color: var(--brown); }
+.q-sistema { background: rgba(78,121,168,.12); color: #35608f; }
+.q-whatsapp { background: rgba(63,163,77,.13); color: var(--green-deep); }
+.q-agenda { background: rgba(140,154,120,.18); color: var(--sage-deep); }
+
+/* Linha do tempo */
+.lt-mes h5 { margin: .3rem 0 .5rem; font-size: .8rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); border-bottom: 1px solid var(--line); padding-bottom: .3rem; }
+.lt-dia { display: grid; grid-template-columns: 44px 1fr; gap: .6rem; margin-bottom: .6rem; }
+.lt-data { display: flex; flex-direction: column; align-items: center; padding-top: .45rem; color: var(--brown); line-height: 1.05; }
+.lt-data b { font-size: 1.15rem; }
+.lt-data span { font-size: .72rem; color: var(--muted); }
+.lt-evs { display: flex; flex-direction: column; gap: .4rem; border-left: 2px solid var(--sand); padding-left: .6rem; min-width: 0; }
+.lt-ev { display: grid; grid-template-columns: 26px 1fr; gap: .45rem; background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: .55rem .65rem; min-width: 0; }
+.lt-ev.tom-erro { background: #fdf1ee; border-color: rgba(194,84,63,.3); }
+.lt-ev.tom-aviso { background: #fdf7ea; border-color: rgba(217,164,65,.35); }
+.lt-ev.tom-ok { border-left: 3px solid var(--ok); }
+.lt-ic { font-size: 1.05rem; line-height: 1.4; text-align: center; }
+.lt-corpo { min-width: 0; overflow-wrap: anywhere; }
+.lt-t { font-weight: 650; color: var(--ink); line-height: 1.35; }
+.lt-ev.tom-erro .lt-t { color: var(--danger); }
+.lt-vezes { color: var(--muted); font-weight: 500; }
+.lt-pq { font-size: .85rem; color: var(--ink); opacity: .85; line-height: 1.4; margin-top: .15rem; }
+.lt-pq b { color: var(--danger); }
+.lt-ev.tom-aviso .lt-pq b { color: #9a6d12; }
+.lt-meta { display: flex; align-items: center; gap: .45rem; margin-top: .3rem; font-size: .74rem; color: var(--muted); flex-wrap: wrap; }
+
+.lt-mais { display: flex; flex-direction: column; align-items: center; gap: .4rem; text-align: center; padding: .4rem 0 .2rem; }
+.lt-mais p { margin: 0; font-size: .76rem; max-width: 520px; }
+
+@media (max-width: 520px) {
+  .lt-dia { grid-template-columns: 34px 1fr; gap: .4rem; }
+  .lt-evs { padding-left: .45rem; }
+}

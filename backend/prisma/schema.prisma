@@ -912,3 +912,31 @@ model WaMidia {
 
   @@index([template])
 }
+
+/* O QUE A ALUNA FEZ E O QUE O SISTEMA RESPONDEU (Vitor, 06/12/2026).
+   Uma linha por ação que até aqui só ia para o log do servidor, que se apaga a
+   cada deploy: a tentativa de marcar reposição recusada (e o motivo exato que
+   ela leu), a aula liberada e o crédito que saiu ou não, o login no portal com
+   PIN errado. É a matéria-prima da "Linha do tempo" da ficha, para a Inêz
+   responder "por que eu não consigo?" sem precisar de ninguém olhar o banco
+   (caso da Marise, crédito vencido em 30/11 sem uso).
+
+   O resto da linha do tempo (aulas, créditos, mensalidades, WhatsApp) é lido
+   das tabelas de sempre; aqui só entra o que não fica gravado em lugar nenhum.
+   Informativo: falhar ao gravar aqui nunca derruba a ação da aluna. */
+model AlunaEvento {
+  id        Int      @id @default(autoincrement())
+  clientId  Int
+  origem    String   @db.VarChar(20) // portal | painel | whatsapp | sistema | site
+  quem      String?  @db.VarChar(120) // usuário do painel, quando foi a escola
+  tipo      String   @db.VarChar(40) // ex.: reposicao, liberar, login, aula_extra
+  ok        Boolean  @default(true) // false = o sistema recusou
+  titulo    String   @db.VarChar(300)
+  motivo    String?  @db.VarChar(600) // o porquê, com o texto que a pessoa leu
+  bookingId Int? // aula a que o evento se refere (sem FK: a aula pode ser excluída)
+  refDate   String?  @db.VarChar(10)
+  refTime   String?  @db.VarChar(5)
+  createdAt DateTime @default(now())
+
+  @@index([clientId, id])
+}

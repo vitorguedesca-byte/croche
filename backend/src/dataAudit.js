@@ -30,6 +30,10 @@ export function withAuditContext(identity, callback) {
   return context.run({ requestId: randomUUID(), ...identity }, callback);
 }
 
+export function auditIdentity() {
+  return identity();
+}
+
 function identity() {
   const state = context.getStore() || {};
   const req = state.req;

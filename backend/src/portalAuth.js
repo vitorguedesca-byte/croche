@@ -12,7 +12,16 @@ const digest = value => crypto.createHash("sha256").update(value).digest("hex");
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 
 // Como as sessões administrativas, as sessões do portal ficam na memória do processo.
-export function createPortalAuth({ prisma, clientByCpf, canEnter, safeClient, now = Date.now }) {
+export function createPortalAuth({ prisma, clientByCpf, canEnter, safeClient, now = Date.now, onEvent = async () => {} }) {
+  // Linha do tempo da ficha (historicoAluna.js). Nunca atrasa nem derruba o login.
+  const evento = (clientId, ev) => { Promise.resolve().then(() => onEvent(clientId, { origem: "portal", tipo: "login", ...ev })).catch(() => {}); };
+  // Recusa que a aluna leu: fica registrada antes de subir como erro HTTP.
+  const recusar = async (clientId, titulo, fn) => {
+    try { return await fn(); } catch (e) {
+      if (e.status) evento(clientId, { ok: false, titulo, motivo: e.message });
+      throw e;
+    }
+  };
   const sessions = new Map(), attempts = new Map(), locks = new Map();
   const router = express.Router();
   const cleanup = map => { for (const [key, value] of map) if (value.expiresAt <= now()) map.delete(key); };
@@ -65,10 +74,10 @@ export function createPortalAuth({ prisma, clientByCpf, canEnter, safeClient, no
     if (typeof pin !== "string" || !/^\d{4}$/.test(pin)) fail(400, "PIN de 4 dígitos é obrigatório.");
     const client = await clientByCpf(cpf);
     if (!client) fail(404, "CPF não cadastrado.");
-    reserve(`client:${client.id}`);
+    await recusar(client.id, "Tentou criar o PIN do portal", async () => reserve(`client:${client.id}`));
     await withClientLock(client.id, async () => {
       const current = await prisma.client.findUnique({ where: { id: client.id } });
-      eligible(current);
+      await recusar(client.id, "Tentou criar o PIN do portal", async () => eligible(current));
       const retry = "O acesso foi alterado. Volte e informe seu CPF novamente.";
       if (current.pin) fail(409, "PIN já cadastrado. Volte e informe seu CPF para entrar.");
       const hash = await bcrypt.hash(pin, 10);
@@ -79,6 +88,7 @@ export function createPortalAuth({ prisma, clientByCpf, canEnter, safeClient, no
       eligible(updated);
       ipAttempt.count--;
       attempts.delete(`client:${client.id}`);
+      evento(client.id, { tipo: "pin", titulo: "Criou o PIN e entrou no portal" });
       res.set("Cache-Control", "no-store");
       res.json(issue(updated));
     });
@@ -90,14 +100,22 @@ export function createPortalAuth({ prisma, clientByCpf, canEnter, safeClient, no
     if (typeof pin !== "string" || !/^\d{4}$/.test(pin)) fail(400, "Digite os 4 números do seu PIN.");
     const client = await clientByCpf(req.body.cpf);
     if (!client) fail(401, "Credenciais inválidas.");
-    reserve(`client:${client.id}`);
-    if (!client.pin || !await bcrypt.compare(pin, client.pin)) fail(401, "Credenciais inválidas.");
+    await recusar(client.id, "Tentou entrar no portal", async () => reserve(`client:${client.id}`));
+    if (!client.pin) {
+      evento(client.id, { ok: false, titulo: "Tentou entrar no portal", motivo: "Ela ainda não tem PIN cadastrado — precisa criar o PIN primeiro." });
+      fail(401, "Credenciais inválidas.");
+    }
+    if (!await bcrypt.compare(pin, client.pin)) {
+      evento(client.id, { ok: false, titulo: "Tentou entrar no portal", motivo: "PIN errado." });
+      fail(401, "Credenciais inválidas.");
+    }
     const current = await prisma.client.findUnique({ where: { id: client.id } });
     if (!current || current.pin !== client.pin) fail(401, "Acesso alterado. Faça login novamente.");
-    eligible(current);
+    await recusar(client.id, "Tentou entrar no portal", async () => eligible(current));
     // Um login legítimo não penaliza as outras alunas no tablet da sala.
     ipAttempt.count--;
     attempts.delete(`client:${client.id}`);
+    evento(client.id, { titulo: "Entrou no portal" });
     res.set("Cache-Control", "no-store");
     res.json(issue(current));
   }));
@@ -116,6 +134,7 @@ export function createPortalAuth({ prisma, clientByCpf, canEnter, safeClient, no
     await withClientLock(id, async () => {
       await prisma.client.update({ where: { id }, data: { pin: null } });
       invalidate(id);
+      evento(id, { origem: "painel", quem: req.admin.nome || req.admin.username, tipo: "pin", titulo: "PIN do portal redefinido pela escola", motivo: "Ela precisa criar um PIN novo no próximo acesso." });
       attempts.delete(`client:${id}`);
       res.set("Cache-Control", "no-store");
       res.json({ ok: true });

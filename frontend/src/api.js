@@ -166,6 +166,8 @@ export const api = {
   // Tira o aluno de várias aulas futuras da mesma turma. `credito: true` libera
   // a vaga como no portal (gera reposição onde couber); false apaga a aula.
   batchUnbook: (clientId, data) => req("POST", `/api/clients/${clientId}/batch-unbook`, data),
+  // Linha do tempo da ficha (o que a aluna fez, o que o sistema fez e por quê)
+  getHistorico: (clientId, desde) => req("GET", `/api/clients/${clientId}/historico${desde ? `?desde=${desde}` : ""}`),
   getMakeup: (clientId, horarios = false) => req("GET", `/api/clients/${clientId}/makeup${horarios ? `?horarios=${horarios === "excecao" ? "excecao" : "1"}` : ""}`),
   getMakeupAtLimit: () => req("GET", "/api/makeup/limite"),
   makeupBook: (clientId, slotId, motivo) => req("POST", `/api/clients/${clientId}/makeup-book`, { slotId, ...(motivo !== undefined && { excecao: true, motivo }) }),

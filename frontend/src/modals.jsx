@@ -4,6 +4,7 @@ import { WaIcon } from "./icons.jsx";
 import PixQR from "./PixQR.jsx";
 import Agendamentos from "./Agendamentos.jsx";
 import { DataAudit } from "./DataAudit.jsx";
+import { HistoricoAluna } from "./HistoricoAluna.jsx";
 import { useStore } from "./store.jsx";
 import { api, canAccess } from "./api.js";
 import { toast, confirmModal, promptModal } from "./toast.jsx";
@@ -2489,7 +2490,8 @@ export function ClientProfile({ client, initialTab }) {
 
   const abas = [
     { k: "principal", ic: "⭐", label: "Principal", n: null },
-    { k: "aulas", ic: "📋", label: "Aulas", n: hist.length },
+    { k: "linha", ic: "🧭", label: "Linha do tempo", n: null },
+    { k: "aulas", ic: "📋", label: "Aulas", n: total || null },
     ...(ehMensalista && (canAccess("financeiro") || canAccess("relatorios")) ? [{ k: "mens", ic: "🧾", label: "Mensalidades", n: pendentes || null }] : []),
     ...(canAccess("financeiro") ? [{ k: "auditoria", ic: "🕒", label: "Alterações", n: null }] : []),
     ...(ehMensalista || temMatricula ? [{ k: "repo", ic: "🔁", label: "Reposição", n: null }] : []),
@@ -2726,6 +2728,7 @@ export function planoLabel(c, meta = {}) {
     <span className="badge b-info">{tipo === "escala" ? "🙋" : "📌"} {TIPO_MENSALISTA_LABEL[tipo]}</span>{" "}
     <span className="cli-sub">{money(valor)}/mês</span>
   </>);
+      {tab === "linha" && <HistoricoAluna clientId={c.id} />}
 }
 
 const MATRICULA_ROTULO = {

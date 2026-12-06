@@ -1,10 +1,11 @@
 import express from "express";
 import { createAccessControl } from "./accessControl.js";
 import { auditRequestContext, createDataAuditRoutes, DATA_AUDIT_TABLE_SQL, withAuditContext } from "./dataAudit.js";
-import { filterState, podeAutorizarExcecaoReposicao } from "./accessPolicy.js";
+import { can, filterState, podeAutorizarExcecaoReposicao } from "./accessPolicy.js";
 import { createPortalAuth } from "./portalAuth.js";
 import { bindPortalBookingScope, bookingWhere, clientForPanelBooking, ownsPortalBooking } from "./portalBookingScope.js";
 import { waWebhookJson } from "./waWebhookAuth.js";
+import { criarRegistroEventos, montarHistorico } from "./historicoAluna.js";
 import cors from "cors";
 import crypto from "crypto";
 import multer from "multer";
@@ -272,10 +273,13 @@ const access = createAccessControl({ prisma, isPublicApi });
 app.use(access.middleware);
 app.use(access.router);
 app.use(createDataAuditRoutes(prisma));
-const portalAuth = createPortalAuth({ prisma, clientByCpf, canEnter: clientPodeAcessarPortal, safeClient: c => safeClient(c) });
+// Linha do tempo da ficha: o que a aluna tentou e o que o sistema respondeu.
+const eventosAluna = criarRegistroEventos(prisma);
+const portalAuth = createPortalAuth({ prisma, clientByCpf, canEnter: clientPodeAcessarPortal, safeClient: c => safeClient(c), onEvent: eventosAluna.registrar });
 app.use(portalAuth.router);
 app.use("/api/portal/:key", portalAuth.requireSession);
 
+app.use(eventosAluna.middleware);
 // "hoje" pelo relógio de Brasília (o servidor pode rodar em UTC): com
 // toISOString, das 21h à meia-noite o dia já virava e as aulas da noite eram
 // tratadas como passadas. ('sv-SE' formata como YYYY-MM-DD.)
@@ -6985,6 +6989,18 @@ async function liberarAula(client, b, extra = {}, opts = {}) {
   if (!r.credito && !r.devolvido && r.motivo)
     await prisma.booking.update({ where: { id: b.id }, data: { creditoMotivo: r.motivo.slice(0, 300) } });
   return r;
+  // Fica na linha do tempo da ficha com o resultado, venha do portal, do painel ou do WhatsApp.
+  const motivoDela = extra.absenceReason && !/^Aula desmarcada em lote/.test(extra.absenceReason) ? `Motivo dela: "${extra.absenceReason}"` : null;
+  const resultado = r.credito
+    ? `Gerou 1 crédito de reposição, válido até ${fmtDiaBR(fimDoMesSeguinte(b.date.slice(0, 7)))}/${b.date.slice(2, 4)}`
+    : r.devolvido ? r.motivo
+    : r.motivo ? `Não gerou crédito: ${r.motivo}` : "Não gerou crédito de reposição";
+  await eventosAluna.registrar(client.id, {
+    tipo: "liberar", ok: true,
+    titulo: opts.devolverRepo ? `Aula de ${fmtDiaBR(b.date)} · ${hhmm(b.time)} desmarcada pela escola` : `Aula de ${fmtDiaBR(b.date)} · ${hhmm(b.time)} liberada`,
+    motivo: [motivoDela, resultado].filter(Boolean).join(" · "),
+    bookingId: b.id, refDate: b.date, refTime: b.time,
+  });
 }
 
 /* O que liberar esta aula AGORA vai dar, sem mexer em nada — a prévia que o
@@ -7747,6 +7763,27 @@ app.get("/api/makeup/limite", wrap(async (_req, res) => {
    ferramenta para arrumar o que uma replicação antiga tenha espalhado pelas
    semanas: o GET mostra antes de mexer, o POST cancela (não apaga, para o
    histórico continuar contando a verdade). */
+/* Linha do tempo da aluna: o que ela fez, o que a escola fez, o que o sistema
+   fez e por quê — ver historicoAluna.js. `desde` ('YYYY-MM-DD') abre a janela;
+   o padrão são os últimos 90 dias. Valores em dinheiro só para quem vê
+   Financeiro ou Relatórios, como no resto do painel. */
+app.get("/api/clients/:id/historico", wrap(async (req, res) => {
+  const client = await prisma.client.findUnique({ where: { id: Number(req.params.id) } });
+  if (!client) return res.status(404).json({ error: "Aluno não encontrado." });
+  await bindPortalBookingScope(prisma, client, { allowUniqueName: true });
+  const hoje = todayISO();
+  const desde = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.desde || "")) ? String(req.query.desde) : addDays(hoje, -90);
+  const resumo = client.plan === "mensalista" ? await resumoReposicao(client) : null;
+  const verValores = can(req.admin, "financeiro") || can(req.admin, "relatorios");
+  const r = await montarHistorico({
+    prisma, client, resumo, verValores, travaAtraso: !!SETTINGS.travaAtraso,
+    feriadoNoDia: (d, u) => feriadoNoDia(d, u) || "",
+    hoje, agora: agoraBR(), desde,
+  });
+  res.set("Cache-Control", "no-store");
+  res.json({ ...r, desde });
+}));
+
 app.get("/api/makeup/duplicadas", wrap(async (req, res) => {
   const { orfas } = await varrerReposicoesOrfas();
   res.json({ total: orfas.length, aulas: orfas });
