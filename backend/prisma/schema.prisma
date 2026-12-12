@@ -77,6 +77,8 @@ model Client {
   precos    MonthlyPrice[]
   madrinha  Madrinha?
   madrinhaEnvios MadrinhaEnvio[]
+
+  @@index([cpf, unit])
 }
 
 /* Aula de PRESENTE dada pela ADMIN na ficha da aluna (Vitor, 05/10/2026).
@@ -296,6 +298,7 @@ model Slot {
 model Booking {
   id            Int      @id @default(autoincrement())
   clientName    String
+  clientId      Int? // titular da reserva, inclusive após a exclusão da ficha
   phone         String?
   unit          String
   date          String
@@ -350,6 +353,7 @@ model Booking {
   @@index([seriesId])
   @@index([txid])
   @@index([holdUntil])
+  @@index([clientId])
 }
 
 model Waitlist {

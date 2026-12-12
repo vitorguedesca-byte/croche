@@ -233,7 +233,7 @@ function BookingFlow({ client, data, run, onDone }) {
   const submitBooking = async () => {
     const slot = slotById(data, slotId);
     try {
-      await run(api.createBooking({ clientName: client.name, phone: client.phone, unit: slot.unit, slotId: slot.id }));
+      await run(api.createBooking({ clientId: client.id, clientName: client.name, phone: client.phone, unit: slot.unit, slotId: slot.id }));
       setDone({ type: "booking", slot });
     } catch (e) { toast(e.message, "error"); }
   };

@@ -13,8 +13,8 @@ const CPF_KEY = "fqc_portal_cpf";
 // WhatsApp da escola: (31) 98496-6403 — sem o "55", que o waLink já acrescenta
 const WA_ESCOLA = "31984966403";
 const getStored = () => { try { return localStorage.getItem(CPF_KEY) || ""; } catch { return ""; } };
-// chave do portal: prioriza CPF, cai para telefone, depois id
-const portalKey = (c) => (c?.cpf || "").replace(/\D/g, "") || (c?.phone || "").replace(/\D/g, "") || String(c?.id || "");
+// Cada sessão usa o ID da ficha da unidade escolhida.
+const portalKey = (client) => String(client.id);
 
 // Dias inteiros entre duas datas 'YYYY-MM-DD' (sem fuso atrapalhar a conta)
 const diasEntre = (de, ate) =>
@@ -66,7 +66,9 @@ export default function ClientPortal({ onBack, fromSite, kiosk, onSairKiosk }) {
   const [err, setErr] = useState("");
   // Ex-aluna (ficha inativada): o portal não abre, mas oferece a volta (backend/src/volta.js)
   const [exAluna, setExAluna] = useState(false);
-  const [authStep, setAuthStep] = useState("phone"); // phone | create | enter
+  const [authStep, setAuthStep] = useState("phone"); // phone | unit | create | enter
+  const [units, setUnits] = useState([]);
+  const [selectedUnit, setSelectedUnit] = useState("");
   const [pin, setPin] = useState("");
   const [pinConfirm, setPinConfirm] = useState("");
   const sessionEpoch = useRef(0);
@@ -114,20 +116,32 @@ export default function ClientPortal({ onBack, fromSite, kiosk, onSairKiosk }) {
     try { const updated = await api.portal.get(p); if (epoch === sessionEpoch.current) setData(updated); } catch {}
   };
 
-  const checkCpf = async (cpfExplicit) => {
+  const checkCpf = async (cpfExplicit, unit) => {
     const raw = typeof cpfExplicit === "string" ? cpfExplicit : input;
     const cpf = raw.replace(/\D/g, "");
     if (cpf.length !== 11) { setErr("Digite o seu CPF (11 números)."); return; }
+    const epoch = sessionEpoch.current;
     setLoading(true); setErr(""); setExAluna(false);
+    setSelectedUnit(unit || "");
     try {
-      const r = await api.auth.check(cpf);
+      const r = await api.auth.check(cpf, unit);
+      if (epoch !== sessionEpoch.current) return;
       if (!r.exists) { setErr("CPF não cadastrado. Toque em “Agendar aula” na página inicial para fazer a sua primeira aula. 💚"); setLoading(false); return; }
       if (!kiosk) { try { localStorage.setItem(CPF_KEY, cpf); } catch {} }
-      setAuthStep(r.hasPin ? "enter" : "create"); setLoading(false);
+      if (r.units?.length > 1) {
+        setUnits(r.units);
+        setAuthStep("unit");
+      } else {
+        setSelectedUnit(r.unit || unit || "");
+        setAuthStep(r.hasPin ? "enter" : "create");
+      }
     } catch (e) {
+      if (epoch !== sessionEpoch.current) return;
       // o CPF fica guardado para a tela da volta já abrir com ele
       if (e.data?.exAluna) { setExAluna(true); if (!kiosk) { try { localStorage.setItem(CPF_KEY, cpf); } catch {} } }
-      setErr(e.message); setLoading(false);
+      setErr(e.message);
+    } finally {
+      if (epoch === sessionEpoch.current) setLoading(false);
     }
   };
 
@@ -149,22 +163,29 @@ export default function ClientPortal({ onBack, fromSite, kiosk, onSairKiosk }) {
     if (pin !== pinConfirm) { setErr("Os PINs não conferem."); setPinConfirm(""); return; }
     setLoading(true); setErr("");
     const epoch = sessionEpoch.current;
-    try { const r = await api.auth.setPin(input.replace(/\D/g, ""), pin); if (epoch === sessionEpoch.current) await load(portalKey(r.client)); }
+    try { const r = await api.auth.setPin(input.replace(/\D/g, ""), pin, selectedUnit); if (epoch === sessionEpoch.current) await load(portalKey(r.client)); }
     catch (e) { if (epoch === sessionEpoch.current) { setErr(e.message); setLoading(false); } }
   };
   const enterPin = async () => {
     if (pin.length !== 4) { setErr("Digite os 4 números do seu PIN."); return; }
     setLoading(true); setErr("");
     const epoch = sessionEpoch.current;
-    try { const r = await api.auth.login(input.replace(/\D/g, ""), pin); if (epoch === sessionEpoch.current) await load(portalKey(r.client)); }
+    try { const r = await api.auth.login(input.replace(/\D/g, ""), pin, selectedUnit); if (epoch === sessionEpoch.current) await load(portalKey(r.client)); }
     catch (e) { if (epoch === sessionEpoch.current) { setErr(e.message); setPin(""); setLoading(false); } }
   };
-  const disconnect = () => {
+  const disconnect = (chooseUnit = false) => {
     sessionEpoch.current++;
     api.auth.logout().catch(() => {});
-    try { localStorage.removeItem(CPF_KEY); } catch {}
-    setPhone(""); setData(null); setScreen("home"); setInput("");
-    setAuthStep("phone"); setPin(""); setPinConfirm(""); setErr(""); setLiberadasAgora({});
+    if (!chooseUnit) {
+      try { localStorage.removeItem(CPF_KEY); } catch {}
+      setInput("");
+      setUnits([]);
+    }
+    setPhone(""); setData(null); setScreen("home");
+    setAuthStep(chooseUnit ? "unit" : "phone");
+    setSelectedUnit(""); setPin(""); setPinConfirm(""); setErr(""); setExAluna(false); setLiberadasAgora({});
+    setPayBooking(null); setAbsenceFor(null); setAbsenceText(""); setAbsencePrevia(null);
+    setModo("normal"); setBusy(false); setToast("");
     setLoading(false);
   };
   useEffect(() => {
@@ -234,6 +255,20 @@ export default function ClientPortal({ onBack, fromSite, kiosk, onSairKiosk }) {
             {!exAluna && <button className="pt-btn" onClick={checkCpf} disabled={loading}>{loading ? "Verificando…" : "Continuar"}</button>}
             <p className="pt-hint">É a sua primeira vez? Toque em <b>Agendar aula</b> na página inicial. 💚</p>
           </>)}
+          {authStep === "unit" && (<>
+            <p className="pt-sub">Escolha a unidade que deseja acessar.</p>
+            {units.map(unit => (
+              <button className="pt-btn" key={unit} onClick={() => checkCpf(input, unit)} disabled={loading}>{unit}</button>
+            ))}
+            {err && <div className="pt-err" role="alert">{err}</div>}
+            {exAluna && !kiosk && (
+              <a className="pt-link" href="/agendar?volta=1">Quero voltar às aulas</a>
+            )}
+            <button className="pt-link" style={{ marginTop: ".6rem" }} onClick={() => disconnect()}>← Voltar ao CPF</button>
+          </>)}
+          {(authStep === "create" || authStep === "enter") && units.length > 1 && (
+            <p className="pt-unit">Unidade selecionada: <b>{selectedUnit}</b></p>
+          )}
           {authStep === "create" && (<>
             <p className="pt-sub">Crie um PIN de 4 números para acessar o portal com seu CPF nas próximas vezes.</p>
             <label className="pt-label" style={{ textAlign: "center" }}>Escolha o seu PIN</label>
@@ -242,7 +277,7 @@ export default function ClientPortal({ onBack, fromSite, kiosk, onSairKiosk }) {
             <PinBoxes value={pinConfirm} onChange={setPinConfirm} idp="b" />
             {err && <div className="pt-err">{err}</div>}
             <button className="pt-btn" onClick={createPin} disabled={loading}>{loading ? "Salvando…" : "Criar PIN e entrar"}</button>
-            <button className="pt-link" style={{ marginTop: ".6rem" }} onClick={disconnect}>← Voltar</button>
+            <button className="pt-link" style={{ marginTop: ".6rem" }} onClick={() => disconnect(units.length > 1)}>← Voltar</button>
           </>)}
           {authStep === "enter" && (<>
             <p className="pt-sub">Digite o seu PIN de 4 números.</p>
@@ -256,7 +291,7 @@ export default function ClientPortal({ onBack, fromSite, kiosk, onSairKiosk }) {
                 </a>
               )}
             </p>
-            <button className="pt-link" style={{ marginTop: ".6rem" }} onClick={disconnect}>← Voltar ao CPF</button>
+            <button className="pt-link" style={{ marginTop: ".6rem" }} onClick={() => disconnect(units.length > 1)}>{units.length > 1 ? "← Trocar unidade" : "← Voltar ao CPF"}</button>
           </>)}
           {!kiosk && <a className="pt-link" href="/landing.html" style={{ display: "block", marginTop: "1.2rem" }}>← Voltar ao site</a>}
         </div>
@@ -435,9 +470,10 @@ export default function ClientPortal({ onBack, fromSite, kiosk, onSairKiosk }) {
         </div>
         <div className="pt-head-links">
           <button className="pt-link" onClick={() => load(phone)}>Atualizar</button>
+          {units.length > 1 && <button className="pt-link" onClick={() => disconnect(true)}>Trocar unidade</button>}
           {kiosk
-            ? <button className="pt-btn-terminei" onClick={disconnect}>✓ Terminei</button>
-            : <button className="pt-link" onClick={disconnect}>Sair</button>}
+            ? <button className="pt-btn-terminei" onClick={() => disconnect()}>✓ Terminei</button>
+            : <button className="pt-link" onClick={() => disconnect()}>Sair</button>}
         </div>
       </div>
 

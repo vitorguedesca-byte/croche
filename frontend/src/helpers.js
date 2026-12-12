@@ -240,8 +240,12 @@ export const slotCapacity = (s) => (s ? s.capacity || 1 : 1);
 export const slotOccupancy = (data, slotId) => slotBookings(data, slotId).length;
 export const slotIsFull = (data, s) => slotOccupancy(data, s.id) >= slotCapacity(s);
 export const slotWaitlist = (s) => (s && s.waitlist) || [];
-export function clientAttendance(data, name) {
-  const done = bookingsActive(data).filter((b) => b.clientName === name);
+export const bookingBelongsToClient = (booking, client) => booking.clientId != null
+  ? booking.clientId === client.id
+  : booking.clientName === client.name && (!booking.unit || !client.unit || booking.unit === client.unit);
+
+export function clientAttendance(data, client) {
+  const done = bookingsActive(data).filter(b => bookingBelongsToClient(b, client));
   return {
     pres: done.filter((b) => b.attendance === "presente").length,
     falt: done.filter((b) => b.attendance === "falta").length,
@@ -254,19 +258,10 @@ export function clientAttendance(data, name) {
    • lead: contato que iniciou cadastro/reserva mas não concluiu pagamento (lead para remarketing). */
 // nº de marcações ativas (não canceladas) de uma pessoa
 export const clientActiveCount = (data, c) =>
-  bookingsActive(data).filter((b) => b.clientName === c.name).length;
+  bookingsActive(data).filter((b) => bookingBelongsToClient(b, c)).length;
 
-// Reservas de uma pessoa: pelo nome (como o resto do sistema) ou pelo final do telefone
-function reservasDaPessoa(data, c) {
-  const clientDigits = (c.phone || "").replace(/\D/g, "");
-  return (data.bookings || []).filter((b) => {
-    if (b.clientName === c.name) return true;
-    if (clientDigits && b.phone) {
-      const bDigits = b.phone.replace(/\D/g, "");
-      return bDigits && clientDigits.endsWith(bDigits.slice(-8));
-    }
-    return false;
-  });
+function reservasDaPessoa(data, client) {
+  return (data.bookings || []).filter(b => bookingBelongsToClient(b, client));
 }
 
 /* Aula AVULSA (a 1ª aula, R$ 40) da pessoa — feita, marcada ou só reservada.
@@ -302,7 +297,7 @@ export function ehLeadPrimeiraAula(data, c) {
    — pelo telefone puxaria a aula de quem divide o número com outra aluna. */
 export function aulasSemPlano(data, c, desde, ate) {
   if (c.plan === "mensalista" || c.status === "cancelado" || c.status === "inativo") return [];
-  return (data.bookings || []).filter((b) => b.clientName === c.name && b.status !== "cancelada" &&
+  return (data.bookings || []).filter((b) => bookingBelongsToClient(b, c) && b.status !== "cancelada" &&
     b.date >= desde && (!ate || b.date <= ate) &&
     !ehPagamentoDeMatricula(b.paymentMethod) && b.paymentMethod !== PGTO_PRESENTE && b.paymentMethod !== "Avulsa" &&
     b.paymentMethod !== "Aula Avulsa" && !(Number(b.value) > 0));
@@ -410,12 +405,8 @@ export function bookingKindDe(data, b) {
   if (b.status === "cancelada") return null;
   const c = clientOfBooking(data, b);
   if (!c || !c.firstClass) return null;
-  const tel = (b.phone || "").replace(/\D/g, "").slice(-8);
-  const mesmaPessoa = (x) =>
-    x.clientName === b.clientName ||
-    (tel.length >= 8 && (x.phone || "").replace(/\D/g, "").endsWith(tel));
   const primeira = data.bookings
-    .filter((x) => x.status !== "cancelada" && mesmaPessoa(x))
+    .filter(x => x.status !== "cancelada" && bookingBelongsToClient(x, c))
     .sort((x, y) => (x.date + x.time).localeCompare(y.date + y.time))[0];
   return primeira && primeira.id === b.id ? BOOKING_KINDS.primeira : null;
 }
@@ -611,11 +602,11 @@ export function fraseProximaCobranca(prox) {
                foi marcada como falta — a aula aconteceu;
    • faltas  = data já passada e attendance === "falta";
    • futuras = ainda vai acontecer neste mês.
-   A ligação com o aluno é por clientName, igual ao resto do painel. */
-export function clientMonthClasses(data, name, comp = compAtual()) {
+   As aulas são filtradas pela ficha do aluno. */
+export function clientMonthClasses(data, client, comp = compAtual()) {
   const hoje = todayISO();
   const doMes = bookingsActive(data).filter(
-    (b) => b.clientName === name && String(b.date || "").slice(0, 7) === comp
+    (b) => bookingBelongsToClient(b, client) && String(b.date || "").slice(0, 7) === comp
   );
   const passadas = doMes.filter((b) => b.date <= hoje);
   return {
@@ -683,18 +674,15 @@ export const SIT_MENSALIDADE = {
   sem_mensalidade: { label: "sem mensalidade",  cls: "b-muted" },
 };
 
-// A ficha da aluna por trás de uma marcação (a reserva guarda nome e telefone,
-// A ficha da aluna por trás de uma marcação (a reserva guarda nome e telefone,
-// não o id). Casa primeiro pelo nome exato da aluna; o telefone é apenas desempate
-// ou fallback caso o nome não seja encontrado diretamente.
 export function clientOfBooking(data, booking) {
   if (!booking || !data?.clients) return null;
-  const porNome = data.clients.find((c) => c.name === booking.clientName);
-  if (porNome) return porNome;
-  const tel = (booking.phone || "").replace(/\D/g, "");
-  return tel.length >= 8
-    ? data.clients.find((c) => (c.phone || "").replace(/\D/g, "").endsWith(tel.slice(-8))) || null
-    : null;
+  if (booking.clientId != null) return data.clients.find(c => c.id === booking.clientId) || null;
+  const local = data.clients.filter(c => bookingBelongsToClient(booking, c));
+  if (local.length <= 1) return local[0] || null;
+  const digits = value => (value || "").replace(/\D/g, "").replace(/^55(?=\d{10,11}$)/, "");
+  const tel = digits(booking.phone);
+  const matches = local.filter(c => tel && digits(c.phone) === tel);
+  return matches.length === 1 ? matches[0] : null;
 }
 
 /* Marcadores que aparecem ANTES do nome da aluna no cartão da agenda.

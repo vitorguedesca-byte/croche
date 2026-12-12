@@ -13,15 +13,9 @@ const MARCAS_MATRICULA = ["1ª mensalidade", "Matrícula"];
 const MARCAS_DO_PLANO = ["Mensalista", "Reposição", "Avulsa", "Presente"]; // "Avulsa" = aula EXTRA
 
 export function reservasDaPessoa(reservas, c) {
-  const clientDigits = (c.phone || "").replace(/\D/g, "");
-  return (reservas || []).filter((b) => {
-    if (b.clientName === c.name) return true;
-    if (clientDigits && b.phone) {
-      const bDigits = b.phone.replace(/\D/g, "");
-      return bDigits && clientDigits.endsWith(bDigits.slice(-8));
-    }
-    return false;
-  });
+  return (reservas || []).filter(b => b.clientId != null
+    ? b.clientId === c.id
+    : b.clientName === c.name && (!b.unit || !c.unit || b.unit === c.unit));
 }
 
 function temAulaAvulsa(bks) {

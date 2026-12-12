@@ -9,6 +9,7 @@ import { createAccessControl } from "../src/accessControl.js";
 import { waWebhookJson } from "../src/waWebhookAuth.js";
 import { memoryPrisma } from "./access-fixture.mjs";
 import { bindPortalBookingScope, bookingWhere, ownsPortalBooking } from "../src/portalBookingScope.js";
+import { portalEnrollments, selectPortalEnrollment, createEnrollment, checkEnrollmentChange } from "../src/clientEnrollment.js";
 
 async function listen(t, app) {
   const server = app.listen(0, "127.0.0.1");
@@ -57,7 +58,7 @@ async function fixture(t) {
   ]);
   const prisma = memoryPrisma();
   prisma.client = {
-    async findMany({ where }) { return [...clients.values()].filter(c => c.name === where.name).map(c => ({ ...c })); },
+    async findMany({ where }) { return [...clients.values()].filter(c => Object.entries(where).every(([key, value]) => c[key] === value)).map(c => ({ ...c })); },
     async findUnique({ where }) { const value = clients.get(where.id); return value ? { ...value } : null; },
     async update({ where, data }) { Object.assign(clients.get(where.id), data); return { ...clients.get(where.id) }; },
     async updateMany({ where, data }) {
@@ -67,7 +68,7 @@ async function fixture(t) {
     },
   };
   prisma.booking = { async findMany() { return []; } };
-  const clientByCpf = async cpf => [...clients.values()].find(c => c.cpf === (typeof cpf === "string" ? cpf.replace(/\D/g, "") : ""));
+  const clientByCpf = async (cpf, unit) => selectPortalEnrollment(await portalEnrollments(prisma, cpf), unit);
   const app = express(); app.use(express.json());
   const access = createAccessControl({ prisma, now: () => clock, isPublicApi: req => /^\/api\/(auth\/|portal\/|admin\/(setup|login|exists|register)$)/.test(req.path) });
   app.use(access.middleware); app.use(access.router);
@@ -217,7 +218,7 @@ test("homônimas não compartilham aulas; formatação do telefone é preservada
   assert.equal(ownsPortalBooking(client, own), true);
   assert.equal(ownsPortalBooking(client, foreign), false);
   assert.equal(ownsPortalBooking(client, noPhone), false);
-  const where = bookingWhere(client);
+  const where = bookingWhere(client).OR[1];
   assert.equal(where.phone.in.includes(own.phone), true);
   assert.equal(where.phone.in.includes(foreign.phone), false);
   assert.equal(where.phone.in.includes(null), false);
@@ -266,4 +267,66 @@ test("troca de conta ignora login atrasado e 401 de sessão anterior", async t =
   assert.equal(expired, 0);
   await api.portal.get("B");
   assert.equal(sent.at(-1).headers["X-Portal-Token"], "token-B-novo");
+});
+
+test("cada unidade do mesmo CPF exige seu PIN e abre sua própria sessão", async t => {
+  const f = await fixture(t);
+  const first = f.clients.get(2);
+  first.unit = "Ipatinga";
+  f.clients.set(4, { ...first, id: 4, unit: "Timóteo", pin: null });
+  const login = (pin, unit) => f.request("POST", "/api/auth/login", { cpf: first.cpf, pin, unit });
+  const setup = unit => f.request("POST", "/api/auth/set-pin", { cpf: first.cpf, pin: "9132", unit });
+  assert.equal((await login("5678")).status, 409);
+  assert.equal((await setup()).status, 409);
+  assert.equal((await login("5678", "Timóteo")).status, 401);
+  const second = await setup("Timóteo");
+  assert.equal(second.status, 200);
+  assert.equal(second.data.client.id, 4);
+  const original = await login("5678", "Ipatinga");
+  assert.equal(original.status, 200);
+  assert.equal(original.data.client.id, 2);
+  assert.equal((await login("9132", "Ipatinga")).status, 401);
+  const path = "/api/portal/" + first.cpf;
+  assert.equal((await f.request("GET", path, null, original.data.portalToken)).data.id, 2);
+  assert.equal((await f.request("GET", path, null, second.data.portalToken)).data.id, 4);
+  assert.equal((await f.request("GET", "/api/portal/4", null, original.data.portalToken)).status, 403);
+});
+
+test("reservas com CPF e telefone compartilhados são separadas pelo ID ou unidade", async () => {
+  const first = { id: 1, name: "Aluna Teste", unit: "Ipatinga", phone: "31911112222" };
+  const second = { ...first, id: 2, unit: "Timóteo" };
+  const legacy = { clientId: null, clientName: first.name, phone: first.phone, unit: first.unit };
+  const prisma = {
+    client: { async findMany({ where }) { return [first, second].filter(c => c.unit === where.unit); } },
+    booking: { async findMany({ where }) { return [{ ...legacy, unit: where.unit }]; } },
+  };
+  await bindPortalBookingScope(prisma, first);
+  await bindPortalBookingScope(prisma, second);
+  assert.deepEqual(bookingWhere(first).OR[0], { clientId: 1 });
+  assert.equal(ownsPortalBooking(first, legacy), true);
+  assert.equal(ownsPortalBooking(second, legacy), false);
+  const viaId = { ...legacy, clientId: 2 };
+  assert.equal(ownsPortalBooking(first, viaId), false);
+  assert.equal(ownsPortalBooking(second, viaId), true);
+});
+
+test("criação e transferência recusam cadastro repetido na mesma unidade", async () => {
+  const first = { id: 1, cpf: "12345678901", name: "Aluna Teste", phone: "31911112222", unit: "Ipatinga" };
+  const records = [{ ...first }];
+  const whereMatches = (c, where) => where.OR.some(({ unit }) => c.unit === unit) &&
+    (!where.id || c.id !== where.id.not) && (where.cpf === undefined || where.cpf === c.cpf) &&
+    (!where.name || where.name === c.name);
+  const db = { client: {
+    async findFirst({ where }) { return records.find(c => whereMatches(c, where)); },
+    async findMany({ where }) { return records.filter(c => whereMatches(c, where)); },
+    async create({ data }) { const created = { ...data, id: records.length + 1, pin: null }; records.push(created); return created; },
+  } };
+  const { id, ...data } = first;
+  await assert.rejects(createEnrollment(db, data), { status: 409 });
+  const second = await createEnrollment(db, { ...data, unit: "Timóteo" });
+  assert.equal(second.id, 2);
+  assert.equal(second.pin, null);
+  assert.deepEqual(records[0], first);
+  await assert.rejects(createEnrollment(db, { ...data, unit: "Timóteo" }), { status: 409 });
+  await assert.rejects(checkEnrollmentChange(db, second, { unit: "Ipatinga" }), { status: 409 });
 });

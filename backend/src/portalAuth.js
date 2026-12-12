@@ -70,9 +70,9 @@ export function createPortalAuth({ prisma, clientByCpf, canEnter, safeClient, no
 
   router.post("/api/auth/set-pin", route(async (req, res) => {
     const ipAttempt = reserve(`ip:${req.ip}`, 30);
-    const { cpf, pin } = req.body || {};
+    const { cpf, pin, unit } = req.body || {};
     if (typeof pin !== "string" || !/^\d{4}$/.test(pin)) fail(400, "PIN de 4 dígitos é obrigatório.");
-    const client = await clientByCpf(cpf);
+    const client = await clientByCpf(cpf, unit);
     if (!client) fail(404, "CPF não cadastrado.");
     await recusar(client.id, "Tentou criar o PIN do portal", async () => reserve(`client:${client.id}`));
     await withClientLock(client.id, async () => {
@@ -98,7 +98,7 @@ export function createPortalAuth({ prisma, clientByCpf, canEnter, safeClient, no
     const ipAttempt = reserve(`ip:${req.ip}`, 30);
     const { pin } = req.body || {};
     if (typeof pin !== "string" || !/^\d{4}$/.test(pin)) fail(400, "Digite os 4 números do seu PIN.");
-    const client = await clientByCpf(req.body.cpf);
+    const client = await clientByCpf(req.body.cpf, req.body.unit);
     if (!client) fail(401, "Credenciais inválidas.");
     await recusar(client.id, "Tentou entrar no portal", async () => reserve(`client:${client.id}`));
     if (!client.pin) {

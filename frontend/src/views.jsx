@@ -17,7 +17,7 @@ import {
   todayISO, addDays, weekStart, fmtDate, fmtDateLong, weekdayShort, money, waLink, capitalize, faixaHorario, fimDaAula, hhmm,
   bookingsActive, slotBookings, slotBookingsAll, slotCapacity, slotOccupancy, slotWaitlist, clientAttendance,
   bookingKindDe, BOOKING_KINDS, feriadoDe, feriadoBaseDe, compAtual, addComp, compLabel, competenciasDoAluno, mensalidadeDe, matriculaISO,
-  mensalidadeDaComp, precoDaComp, situacaoMensalidade, clientOfBooking, ehPagamentoDeMatricula,
+  mensalidadeDaComp, precoDaComp, situacaoMensalidade, clientOfBooking, bookingBelongsToClient, ehPagamentoDeMatricula,
   clientMonthClasses, classifyClient, isNewLead, aulaAvulsaDe,
   aniversariantes, diaMesNasc, diaMesLabel, faltamLabel,
   proximaCobranca, fraseProximaCobranca, contemBusca, faturaDaComp, aulasSemPlano,
@@ -40,9 +40,12 @@ function Alerts({ open }) {
   const quase = data.slots.filter((s) => s.date >= t && slotCapacity(s) > 1 && slotCapacity(s) - slotOccupancy(data, s.id) === 1)
     .sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time)).slice(0, 5);
   const lastByClient = {};
-  bookingsActive(data).forEach((b) => { if (!lastByClient[b.clientName] || b.date > lastByClient[b.clientName]) lastByClient[b.clientName] = b.date; });
-  const inativas = data.clients.filter((c) => { const l = lastByClient[c.name]; return l && daysSince(l) >= 30; })
-    .sort((a, b) => daysSince(lastByClient[b.name]) - daysSince(lastByClient[a.name])).slice(0, 5);
+  for (const b of bookingsActive(data)) {
+    const id = b.clientId ?? clientOfBooking(data, b)?.id;
+    if (id && (!lastByClient[id] || b.date > lastByClient[id])) lastByClient[id] = b.date;
+  }
+  const inativas = data.clients.filter((c) => { const l = lastByClient[c.id]; return l && daysSince(l) >= 30; })
+    .sort((a, b) => daysSince(lastByClient[b.id]) - daysSince(lastByClient[a.id])).slice(0, 5);
 
   /* Fez a 1ª aula, a 1ª mensalidade está paga e ela não virou mensalista:
      ou você conclui a matrícula, ou devolve o valor. Normalmente isso só aparece
@@ -107,7 +110,7 @@ function Alerts({ open }) {
             <div className="alert-h" style={{ color: "var(--info)" }}>💤 Alunas inativas</div>
             {inativas.map((c) => (
               <div className="alert-row" key={c.id}>
-                <div><b>{c.name}</b><div className="cli-sub">sem aula há {daysSince(lastByClient[c.name])} dias</div></div>
+                <div><b>{c.name}</b><div className="cli-sub">sem aula há {daysSince(lastByClient[c.id])} dias</div></div>
                 <button className="btn wa sm" onClick={() => openWa(c.phone, `Olá ${c.name}! Sentimos sua falta nas aulas de crochê 💚 Que tal voltar? Tenho horários novos pra você.`)}>Reativar</button>
               </div>
             ))}
@@ -666,7 +669,7 @@ export function Clientes({ params, go }) {
   const alunasNoLimite = new Map((limiteReposicao?.alunas || []).map(aluna => [aluna.clientId, aluna]));
   // "Aulas" na lista = aulas FEITAS no mês corrente (não o total da vida toda).
   const comp = compAtual();
-  const mesOf = (c) => clientMonthClasses(data, c.name, comp);
+  const mesOf = (c) => clientMonthClasses(data, c, comp);
   const cntOf = (c) => mesOf(c).feitas;
   const agendamentosPorNome = new Map();
   for (const b of data.bookings) {
@@ -862,7 +865,7 @@ export function Clientes({ params, go }) {
           <tbody>
             {list.map((c) => {
               const mes = mesOf(c);
-              const at = clientAttendance(data, c.name);
+              const at = clientAttendance(data, c);
               const reposicao = filtroReposicaoAtivo ? alunasNoLimite.get(c.id) : null;
               return (
                 <tr key={c.id} style={tab === "novato" ? { background: "rgba(194,113,79,.06)" } : tab === "ex-aluno" ? { opacity: 0.9 } : {}}>
@@ -883,8 +886,7 @@ export function Clientes({ params, go }) {
                               ? <span className="badge b-ok ml" style={{ background: "rgba(34,197,94,0.12)", color: "#15803d", border: "1px solid rgba(34,197,94,0.3)" }}>✓ Avulsa paga</span>
                               : <span className="badge b-warn ml" style={{ background: "#fff3cd", color: "#856404", border: "1px solid #ffeeba" }}>⚠️ Avulsa não paga</span>;
                           }
-                          const clientDigits = (c.phone || "").replace(/\D/g, "");
-                          const bks = (data.bookings || []).filter((b) => b.clientName === c.name || (clientDigits && b.phone && b.phone.replace(/\D/g, "").endsWith(clientDigits.slice(-8))));
+                          const bks = (data.bookings || []).filter((b) => bookingBelongsToClient(b, c));
                           const hasPaid = bks.some((b) => b.paid || b.status === "concluida" || (b.status === "confirmada" && b.paymentMethod)) || c.matriculaStatus === "paga" || c.matriculaStatus === "convertida";
                           if ((tab === "lead" || c.status === "lead") && !hasPaid) {
                             return <span className="badge b-warn ml" style={{ background: "#fff3cd", color: "#856404", border: "1px solid #ffeeba" }}>⚠️ Pagamento não realizado</span>;
@@ -1375,7 +1377,7 @@ function FinanceiroOperacao({ unit }) {
                 const hoje = todayISO();
                 const proxima = aulas.find((b) => b.date >= hoje);
                 const ultima = aulas[aulas.length - 1];
-                const matriculaAberta = (data.bookings || []).some((b) => b.clientName === c.name && ehPagamentoDeMatricula(b.paymentMethod) &&
+                const matriculaAberta = (data.bookings || []).some((b) => bookingBelongsToClient(b, c) && ehPagamentoDeMatricula(b.paymentMethod) &&
                   b.status === "aguardando" && !b.paid && Number(b.value) > 0);
                 const podeMatricular = c.matriculaStatus !== "paga" && c.matriculaStatus !== "convertida";
                 return (

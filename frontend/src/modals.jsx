@@ -13,7 +13,7 @@ import {
   unitColor, unitSoft, todayISO, fmtDate, fmtDateLong, money, waLink, capitalize, faixaHorario, hhmm,
   slotById, slotBookings, slotBookingsAll, slotCapacity, slotWaitlist, clientAttendance, nomeCurto, irmasNaAgenda,
   marcadoresDoAluno, contemBusca, ehLeadPrimeiraAula, aulaAvulsaDe,
-  bookingKind, bookingKindDe, feriadoDe, feriadoBaseDe, MARCAS_MATRICULA, ehPagamentoDeMatricula, situacaoMensalidade, clientOfBooking,
+  bookingKind, bookingKindDe, feriadoDe, feriadoBaseDe, MARCAS_MATRICULA, ehPagamentoDeMatricula, situacaoMensalidade, clientOfBooking, bookingBelongsToClient,
   competenciasDoAluno, compLabel, mensalidadeDe, matriculaISO,
   compAtual, addComp, precoDaComp, mensalidadeDaComp,
   WEEKDAYS_SHORT, dowMon, datesForWeekdays, addDays, SEMANAS_PADRAO, MESES_PADRAO,
@@ -871,9 +871,8 @@ export function BaixarLeadModal({ client, onComplete }) {
   const [busy, setBusy] = useState(false);
 
   // Busca agendamentos associados
-  const clientDigits = (client.phone || "").replace(/\D/g, "");
   const bookings = (data?.bookings || []).filter(
-    (b) => b.clientName === client.name || (clientDigits && b.phone && b.phone.replace(/\D/g, "").endsWith(clientDigits.slice(-8)))
+    (b) => bookingBelongsToClient(b, client) || (clientDigits && b.phone && b.phone.replace(/\D/g, "").endsWith(clientDigits.slice(-8)))
   );
   const isMensalista = client.plan === "mensalista" || client.matriculaStatus === "pendente" || (client.weeklyFreq && client.weeklyFreq > 0);
 
@@ -1229,7 +1228,7 @@ export function BookingForm({ slotId }) {
     /* Marcações administrativas podem ser unitárias ou em lote. A frequência
        contratada monta a grade inicial, mas não bloqueia ajustes posteriores. */
     // value 0: a aula não tem preço próprio — quem se paga é a mensalidade do mês.
-    const payload = { clientName: name.trim(), phone: phone.trim(), unit, ...(canAccess("financeiro", 2) ? { value: 0 } : {}), date, time, slotId: slot && !repetindo ? slot.id : undefined };
+    const payload = { clientId: selectedClient?.id, clientName: name.trim(), phone: phone.trim(), unit, ...(canAccess("financeiro", 2) ? { value: 0 } : {}), date, time, slotId: slot && !repetindo ? slot.id : undefined };
     if (repetindo) payload.dates = dates;
     const r = await run(api.createBooking(payload));
     close();
@@ -1590,9 +1589,8 @@ export function ReplicateTurmaForm({ slot = null, date: presetDate, unit: preset
   });
   const fonteIds = new Set(fontes.map((s) => s.id));
   const regulares = data.bookings.filter((b) => fonteIds.has(b.slotId) && b.status !== "cancelada" && b.paymentMethod === "Mensalista");
-  const alunasEscala = new Set((data.clients || []).filter((c) => c.mensalistaTipo === "escala").map((c) => c.name));
-  const regularesEscala = regulares.filter((b) => alunasEscala.has(b.clientName));
-  const regularesFixas = regulares.filter((b) => !alunasEscala.has(b.clientName));
+  const regularesEscala = regulares.filter(b => clientOfBooking(data, b)?.mensalistaTipo === "escala");
+  const regularesFixas = regulares.filter(b => clientOfBooking(data, b)?.mensalistaTipo !== "escala");
   const periodo = scope === "month"
     ? `${repetitions} mês(es), cerca de ${Math.round(repetitions * 4.35)} semana(s)`
     : `${repetitions} semana(s)`;
@@ -2439,7 +2437,7 @@ function MensalidadesPanel({ client }) {
 function atividadesDoAluno(data, c) {
   const out = [];
   const add = (d, ic, t, s) => { if (d) out.push({ d: String(d).slice(0, 10), ic, t, s }); };
-  data.bookings.filter((b) => b.clientName === c.name).forEach((b) => {
+  data.bookings.filter((b) => bookingBelongsToClient(b, c)).forEach((b) => {
     add(b.createdAt, "🆕", `Aula marcada — ${fmtDate(b.date)} às ${b.time}`, b.unit);
     if (b.status === "cancelada") add(b.date, "❌", `Aula cancelada — ${fmtDate(b.date)}`, b.absenceReason || b.unit);
     // aula de presente nasce "paga" com R$ 0 — não é pagamento, é presente
@@ -2471,9 +2469,8 @@ export function ClientProfile({ client, initialTab }) {
   const { data, run } = useStore();
   const { open, close } = useModal();
   const c = data.clients.find((x) => x.id === client.id) || client;
-  const at = clientAttendance(data, c.name);
-  const clientDigits = (c.phone || "").replace(/\D/g, "");
-  const hist = data.bookings.filter((b) => b.clientName === c.name || (clientDigits && b.phone && b.phone.replace(/\D/g, "").endsWith(clientDigits.slice(-8)))).sort((a, b) => (b.date + b.time).localeCompare(a.date + a.time));
+  const at = clientAttendance(data, c);
+  const hist = data.bookings.filter((b) => bookingBelongsToClient(b, c)).sort((a, b) => (b.date + b.time).localeCompare(a.date + a.time));
   const hasPaid = hist.some((b) => b.paid || b.status === "concluida" || (b.status === "confirmada" && b.paymentMethod)) || c.matriculaStatus === "paga" || c.matriculaStatus === "convertida";
   const t = todayISO();
   /* A grade da fixa não tem fim (gradeContinua.js): sempre há 12 meses de
@@ -2486,7 +2483,7 @@ export function ClientProfile({ client, initialTab }) {
   const total = realizadas.filter((b) => b.status !== "cancelada").length;
   const pago = hist.filter((b) => b.paid).reduce((s, b) => s + b.value, 0);
   const futuras = hist.filter((b) => b.date >= t && b.status !== "cancelada");
-  const agendamentos = data.bookings.filter((b) => b.clientName === c.name);
+  const agendamentos = data.bookings.filter((b) => bookingBelongsToClient(b, c));
   const proxima = futuras.slice().sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time))[0];
   const temAulaFutura = futuras.length > 0;
   const ehMensalista = c.plan === "mensalista";
@@ -2775,7 +2772,7 @@ function MatriculaBlock({ client }) {
      caminho para o plano é a matrícula com cobrança — taxa + 1ª mensalidade. */
   if (client.matriculaStatus === "nao_aplica") {
     if (client.plan === "mensalista" || client.status === "cancelado") return null;
-    const aberta = (data.bookings || []).find((b) => b.clientName === client.name && MARCAS_MATRICULA.includes(b.paymentMethod) &&
+    const aberta = (data.bookings || []).find((b) => bookingBelongsToClient(b, client) && MARCAS_MATRICULA.includes(b.paymentMethod) &&
       b.status === "aguardando" && !b.paid && Number(b.value) > 0);
     return (
       <div style={{ margin: "1rem 0" }}>
@@ -2803,7 +2800,7 @@ function MatriculaBlock({ client }) {
      a parte da taxa), então os números aqui são os que ela pagou de fato — não
      os da tabela de hoje, que pode ter mudado desde então. */
   const reservaMatricula = (data.bookings || [])
-    .filter((b) => b.clientName === client.name && MARCAS_MATRICULA.includes(b.paymentMethod))
+    .filter((b) => bookingBelongsToClient(b, client) && MARCAS_MATRICULA.includes(b.paymentMethod))
     .sort((a, b) => a.date.localeCompare(b.date))[0];
   const valorEntrada = reservaMatricula?.value ?? mensalidadeDe(client, data.meta);
   const taxaPaga = Number(reservaMatricula?.taxaMatricula || 0);
@@ -2818,7 +2815,7 @@ function MatriculaBlock({ client }) {
   const devolver = async () => {
     const t = todayISO();
     const aulas = (data.bookings || []).filter(
-      (b) => b.clientName === client.name && b.date >= t && b.status !== "cancelada" && !MARCAS_MATRICULA.includes(b.paymentMethod)
+      (b) => bookingBelongsToClient(b, client) && b.date >= t && b.status !== "cancelada" && !MARCAS_MATRICULA.includes(b.paymentMethod)
     ).length;
     const compMatricula = (client.matriculaAt || t).slice(0, 7);
     const mensalidades = (data.invoices || []).filter((i) => i.clientId === client.id
@@ -3592,11 +3589,11 @@ export function BatchBookForm({ client }) {
         map.get(key).slots.push(s);
       });
 
-    const minhas = data.bookings.filter((b) => b.clientName === client.name && b.status !== "cancelada");
+    const minhas = data.bookings.filter((b) => bookingBelongsToClient(b, client) && b.status !== "cancelada");
     /* Datas que ela LIBEROU nesta turma. O backend não remarca aula liberada
        (situacaoNaTurma), então contá-las como agendáveis prometia na tela um
        número de aulas que nunca seria criado. */
-    const liberadas = data.bookings.filter((b) => b.clientName === client.name && b.status === "cancelada");
+    const liberadas = data.bookings.filter((b) => bookingBelongsToClient(b, client) && b.status === "cancelada");
 
     return [...map.values()]
       .map((g) => {
@@ -3761,7 +3758,7 @@ export function BatchUnbookForm({ client }) {
   const grupos = (() => {
     const map = new Map();
     data.bookings
-      .filter((b) => b.clientName === client.name && b.status !== "cancelada"
+      .filter((b) => bookingBelongsToClient(b, client) && b.status !== "cancelada"
         && b.date >= t && (!ate || b.date <= ate))
       .forEach((b) => {
         const dow = dowMon(b.date);
@@ -3975,7 +3972,7 @@ function useClientForm(client, onDone) {
     if (client && status === "cancelado" && client.status !== "cancelado") {
       const t = todayISO();
       const aulas = (data.bookings || []).filter(
-        (b) => b.clientName === client.name && b.date >= t && b.status !== "cancelada"
+        (b) => bookingBelongsToClient(b, client) && b.date >= t && b.status !== "cancelada"
       ).length;
       const pendentes = (data.invoices || []).filter(
         (i) => i.clientId === client.id && i.status === "pendente"

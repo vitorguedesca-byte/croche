@@ -361,9 +361,9 @@ export const api = {
   },
 
   auth: {
-    check:  (cpf)       => req("POST", "/api/auth/check",   { cpf }),
-    setPin: (cpf, pin) => portalLogin("/api/auth/set-pin", { cpf, pin }),
-    login:  (cpf, pin) => portalLogin("/api/auth/login", { cpf, pin }),
+    check:  (cpf, unit) => req("POST", "/api/auth/check", { cpf, unit }),
+    setPin: (cpf, pin, unit) => portalLogin("/api/auth/set-pin", { cpf, pin, unit }),
+    login:  (cpf, pin, unit) => portalLogin("/api/auth/login", { cpf, pin, unit }),
     logout: () => { const pending = req("POST", "/api/auth/logout"); PORTAL_TOKEN = null; PORTAL_GENERATION++; return pending; },
   },
 

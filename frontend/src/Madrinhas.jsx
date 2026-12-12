@@ -4,7 +4,7 @@ import { useModal, Modal, Select } from "./ui.jsx";
 import { api, canAccess } from "./api.js";
 import { ClientProfile } from "./modals.jsx";
 import { toast, confirmModal } from "./toast.jsx";
-import { todayISO, fmtDate, hhmm, contemBusca, agruparAgendamentos, faixaHorario } from "./helpers.js";
+import { todayISO, fmtDate, hhmm, contemBusca, agruparAgendamentos, faixaHorario, bookingBelongsToClient } from "./helpers.js";
 
 /* ============================================================
    MADRINHAS DE TURMA (Vitor, 30/11/2026)
@@ -301,8 +301,9 @@ export function MadrinhaForm({ madrinha, madrinhas = [], onSalvo }) {
   const sugestoes = useMemo(() => {
     const id = Number(clientId);
     if (!id) return [];
-    const nome = (data.clients || []).find((c) => c.id === id)?.name;
-    const dela = (data.bookings || []).filter((b) => b.status !== "cancelada" && b.clientName === nome);
+    const client = (data.clients || []).find(c => c.id === id);
+    if (!client) return [];
+    const dela = (data.bookings || []).filter((b) => b.status !== "cancelada" && bookingBelongsToClient(b, client));
     return agruparAgendamentos(dela).map((t) => `${t.dia} ${faixaHorario(t.time, duracao)}${t.unit ? ` · ${t.unit}` : ""}`);
   }, [clientId, data, duracao]);
 

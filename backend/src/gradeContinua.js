@@ -98,6 +98,7 @@ export function criarGradeContinua(d) {
         if ((await d.occupancy(alvo.id)) >= (alvo.capacity || 1)) { pulo("turma lotada"); continue; }
         await d.prisma.booking.create({
           data: {
+            clientId: client.id,
             clientName: client.name,
             phone: client.phone || "",
             unit: alvo.unit,

@@ -3,7 +3,8 @@ import { createAccessControl } from "./accessControl.js";
 import { auditRequestContext, createDataAuditRoutes, DATA_AUDIT_TABLE_SQL, withAuditContext } from "./dataAudit.js";
 import { can, filterState, podeAutorizarExcecaoReposicao } from "./accessPolicy.js";
 import { createPortalAuth } from "./portalAuth.js";
-import { bindPortalBookingScope, bookingWhere, clientForPanelBooking, ownsPortalBooking } from "./portalBookingScope.js";
+import { createEnrollment, findEnrollment, checkEnrollmentChange, withEnrollment, portalEnrollments, selectPortalEnrollment } from "./clientEnrollment.js";
+import { bindPortalBookingScope, bookingWhere, clientForPanelBooking, ownsPortalBooking, resolveBookingClient } from "./portalBookingScope.js";
 import { waWebhookJson } from "./waWebhookAuth.js";
 import { criarRegistroEventos, montarHistorico } from "./historicoAluna.js";
 import cors from "cors";
@@ -857,7 +858,7 @@ async function consumirCreditoReposicao(db, cadastro, slotId, excecao) {
 
   const booking = await db.booking.create({
     data: {
-      clientName: client.name, phone: client.phone || "", unit: slot.unit,
+      clientId: client.id, clientName: client.name, phone: client.phone || "", unit: slot.unit,
       date: slot.date, time: slot.time, prof: slot.prof || profFor(slot.unit),
       slotId: slot.id, status: "confirmada", value: 0, paid: true, paymentMethod: PGTO_REPOSICAO,
       paymentDate: t,
@@ -993,7 +994,7 @@ async function marcarAulaExtra(client, slotId, { forcar = false, passe = false }
 
   const booking = await prisma.booking.create({
     data: {
-      clientName: client.name, phone: client.phone || "", unit: slot.unit,
+      clientId: client.id, clientName: client.name, phone: client.phone || "", unit: slot.unit,
       date: slot.date, time: slot.time, prof: slot.prof || profFor(slot.unit),
       slotId: slot.id, status: "confirmada", value: pass ? pass.amountCents / 100 : 0, paid: true,
       paymentMethod: "Avulsa", paymentDate: t,
@@ -1205,7 +1206,7 @@ async function consumirAulaPresente(db, client, slotId, { forcar = false, peloPo
 
   const booking = await db.booking.create({
     data: {
-      clientName: client.name, phone: client.phone || "", unit: slot.unit,
+      clientId: client.id, clientName: client.name, phone: client.phone || "", unit: slot.unit,
       date: slot.date, time: slot.time, prof: slot.prof || profFor(slot.unit),
       slotId: slot.id, status: "confirmada", value: 0, paid: true,
       paymentMethod: PGTO_PRESENTE, paymentDate: t,
@@ -1608,9 +1609,9 @@ app.post(
       : [];
     const nomesAtivos = [...new Set(ativas.map((b) => b.clientName))];
     const fichas = nomesAtivos.length ? await prisma.client.findMany({ where: { name: { in: nomesAtivos } } }) : [];
-    const fichaDe = (nome) => fichas.find((c) => c.name === nome) || null;
+    const fichaDe = (booking) => resolveBookingClient(booking, fichas);
     const naoReplicavel = (b) => ehReposicao(b) || b.paymentMethod === PGTO_EXTRA || b.paymentMethod === PGTO_PRESENTE ||
-      ehPagamentoDeMatricula(b.paymentMethod) || !podeReplicarMensalista(fichaDe(b.clientName));
+      ehPagamentoDeMatricula(b.paymentMethod) || !podeReplicarMensalista(fichaDe(b));
     const origem = ativas.filter((b) => !naoReplicavel(b));
     const naoReplicadas = ativas.filter(naoReplicavel).map((b) => ({
       clientName: b.clientName,
@@ -1622,7 +1623,7 @@ app.post(
           ? "aula de presente não é replicada (aula única)"
           : ehPagamentoDeMatricula(b.paymentMethod)
             ? "aula de matrícula não é replicada (aula única)"
-            : !podeReplicarMensalista(fichaDe(b.clientName))
+            : !podeReplicarMensalista(fichaDe(b))
               ? "mensalista de escala marca cada aula individualmente"
               : "não replicável",
     }));
@@ -1666,12 +1667,12 @@ app.post(
 
       // 2) as alunas
       for (const b of origem) {
-        const ficha = fichaDe(b.clientName);
+        const ficha = fichaDe(b);
         if (ficha?.status === "cancelado") {
           pulos.push({ date, clientName: b.clientName, motivo: "cadastro cancelado" });
           continue;
         }
-        const sit = await situacaoNaTurma(alvo.id, b.clientName);
+        const sit = await situacaoNaTurma(alvo.id, ficha || b.clientName);
         if (sit?.tipo === "ativa") continue; // silencioso: já estava marcada
         /* Liberada NÃO é silencioso: a Inêz precisa ver que aquela semana ficou
            de fora porque a aluna desmarcou, e não por falha da replicação. */
@@ -1690,7 +1691,7 @@ app.post(
         // a janela da escala não se aplica: quem marca aqui é a Inêz, em lote
         const r = checarRegras(ficha, { date, time: alvo.time, unit: alvo.unit }, {
           hoje,
-          aulasAtivas: agenda,
+          aulasAtivas: ficha ? agenda.filter(booking => resolveBookingClient(booking, fichas)?.id === ficha.id) : [],
           ignorarJanela: true,
           ignorarTeto: true,
         });
@@ -1710,6 +1711,7 @@ app.post(
 
         const nova = await prisma.booking.create({
           data: {
+            clientId: ficha?.id ?? b.clientId,
             clientName: b.clientName,
             phone: b.phone || "",
             unit: alvo.unit,
@@ -1807,7 +1809,7 @@ app.post("/api/agenda/replicate", wrap(async (req, res) => {
   const clientesOrigem = nomesOrigem.length
     ? await prisma.client.findMany({ where: { name: { in: nomesOrigem } } })
     : [];
-  const clienteOrigemDe = (nome) => clientesOrigem.find((c) => c.name === nome) || null;
+  const clienteOrigemDe = (booking) => resolveBookingClient(booking, clientesOrigem);
 
   for (let n = 1; n <= repetitions; n++) {
     for (const fonte of fontes) {
@@ -1856,7 +1858,8 @@ app.post("/api/agenda/replicate", wrap(async (req, res) => {
       if (!withStudents) continue;
       const reservas = reservasOrigem.filter((b) => b.slotId === fonte.id);
       for (const b of reservas) {
-        if (!podeReplicarMensalista(clienteOrigemDe(b.clientName))) {
+        const ficha = clienteOrigemDe(b);
+        if (!podeReplicarMensalista(ficha)) {
           resultado.pulos.push({
             date,
             unit: fonte.unit,
@@ -1865,7 +1868,7 @@ app.post("/api/agenda/replicate", wrap(async (req, res) => {
           });
           continue;
         }
-        const sit = await situacaoNaTurma(alvo.id, b.clientName);
+        const sit = await situacaoNaTurma(alvo.id, ficha || b.clientName);
         if (sit?.tipo === "ativa") continue;
         if (sit?.tipo === "liberada") {
           resultado.pulos.push({ date, unit: fonte.unit, clientName: b.clientName, motivo: sit.motivo });
@@ -1883,6 +1886,7 @@ app.post("/api/agenda/replicate", wrap(async (req, res) => {
         if (!seriesBooking.has(chaveSerie)) seriesBooking.set(chaveSerie, b.seriesId || crypto.randomUUID());
         await prisma.booking.create({
           data: {
+            clientId: ficha?.id ?? b.clientId,
             clientName: b.clientName,
             phone: b.phone || "",
             unit: alvo.unit,
@@ -2228,7 +2232,7 @@ app.post(
     const fichas = nomes.length ? await prisma.client.findMany({ where: { name: { in: nomes } } }) : [];
     const alunas = [];
     for (const b of ativas) {
-      const client = fichas.find((c) => c.name === b.clientName) || null;
+      const client = resolveBookingClient(b, fichas);
       let r;
       try {
         r = await compensarAluna(client, b, slot, quem);
@@ -2374,32 +2378,38 @@ app.get(
 
 /* ---------- BOOKINGS ---------- */
 // se o cliente já existe mas ainda não tem CPF/email/nascimento, completa com o informado
-async function completarFicha(found, { cpf, email, birthday, firstClass }) {
+async function completarFicha(db, found, { cpf, email, birthday, firstClass }) {
   const patch = {};
   if (cpf && !found.cpf) patch.cpf = onlyDigits(cpf);
   if (email && !found.email) patch.email = email.trim();
   if (birthday && !found.birthday) patch.birthday = birthday;
   if (firstClass && !found.firstClass) patch.firstClass = true;
-  if (Object.keys(patch).length) return prisma.client.update({ where: { id: found.id }, data: patch });
+  if (Object.keys(patch).length) {
+    await checkEnrollmentChange(db, found, patch);
+    return db.client.update({ where: { id: found.id }, data: patch });
+  }
   return found;
 }
 
 async function ensureClient(nomeBruto, phone, unit, tags, cpf, email, firstClass, extra = {}) {
   const name = padronizarNome(nomeBruto);
-  const found = await prisma.client.findFirst({ where: { name } });
-  if (found) return completarFicha(found, { cpf, email, birthday: extra.birthday, firstClass });
-  return prisma.client.create({
-    data: {
-      name, phone: phone || "", email: (email || "").trim() || null, cpf: onlyDigits(cpf) || null,
-      unit, tags: JSON.stringify(tags || []), firstClass: !!firstClass,
-      status: firstClass ? "lead" : (extra.status || "ativo"),
-      ...(extra.birthday ? { birthday: extra.birthday } : {}),
-    },
+  const cpfDigits = onlyDigits(cpf) || null;
+  return withEnrollment(prisma, async db => {
+    const found = await findEnrollment(db, { cpf: cpfDigits, name, phone, unit });
+    if (found) return completarFicha(db, found, { cpf, email, birthday: extra.birthday, firstClass });
+    return db.client.create({
+      data: {
+        name, phone: phone || "", email: (email || "").trim() || null, cpf: cpfDigits,
+        unit, tags: JSON.stringify(tags || []), firstClass: !!firstClass,
+        status: firstClass ? "lead" : (extra.status || "ativo"),
+        ...(extra.birthday ? { birthday: extra.birthday } : {}),
+      },
+    });
   });
 }
 
 /* Já passou pela matrícula (ou tem a 1ª aula marcada)?
-   A matrícula é uma só na vida da aluna: `trialDate` (data da 1ª aula) e
+   A matrícula é única na unidade da ficha: `trialDate` (data da 1ª aula) e
    `matriculaStatus` são a marca de que ela já passou por aqui. Quem faltou
    também entra nesta conta — faltar não devolve o direito de refazer a
    matrícula (as aulas seguintes ela marca normalmente pelo portal).
@@ -2478,6 +2488,7 @@ app.post(
     const b = { ...req.body, clientName: padronizarNome(req.body.clientName) };
     if (!b.clientName) return res.status(400).json({ error: "clientName é obrigatório" });
     const unit = b.unit || UNITS[0];
+    if (!SETTINGS.units.includes(unit)) return res.status(400).json({ error: "Escolha uma unidade válida." });
     const time = b.time || "09:00";
     // `dates` (opcional) replica a mesma marcação em várias datas. Sem ele,
     // continua sendo uma marcação única — comportamento de antes.
@@ -2511,20 +2522,22 @@ app.post(
     /* A ficha ANTES do laço: é ela que diz o plano da aluna, e o plano é que
        diz quantas aulas por semana ela pode ter. Antes a ficha só era buscada
        depois de a reserva já existir — e o teto ficava sem quem o medisse. */
-    const entradaPublica = b.firstClass && !b.viaPainel;
-    /* Na entrada pelo site, o CPF é a chave — como no WhatsApp (upsertClienteWa).
-       Quem volta (o lead de semana passada, sobretudo) nem sempre digita o nome
-       igual; achada pelo nome só, ganhava uma 2ª ficha com o mesmo CPF, e o
-       portal — que entra pelo CPF — abria a ficha velha, ainda de lead, mesmo
-       depois de ela pagar. Achou pelo CPF: a reserva vai no nome da ficha, que
-       é por onde as aulas se ligam à aluna. */
-    const fichaPorCpf = entradaPublica && onlyDigits(b.cpf).length === 11
-      ? await prisma.client.findFirst({ where: { cpf: onlyDigits(b.cpf) } })
-      : null;
-    if (fichaPorCpf) b.clientName = fichaPorCpf.name;
-    let client = fichaPorCpf || await prisma.client.findFirst({ where: { name: b.clientName } });
+    const entradaPublica = b.firstClass && !painel;
+    const cpfDigits = onlyDigits(b.cpf);
+    let client;
+    if (painel && b.clientId != null) {
+      client = await prisma.client.findUnique({ where: { id: Number(b.clientId) } });
+      if (!client) return res.status(404).json({ error: "Cadastro não encontrado." });
+      if (client.unit && client.unit !== unit) return res.status(409).json({ error: "Selecione o cadastro da aluna nesta unidade." });
+    } else if (entradaPublica) {
+      if (!validarCPF(cpfDigits)) return res.status(400).json({ error: "CPF inválido. Verifique os números digitados." });
+      client = await findEnrollment(prisma, { cpf: cpfDigits, name: b.clientName, phone: b.phone, unit });
+    } else {
+      client = await clientForPanelBooking(prisma, { clientName: b.clientName, phone: b.phone, unit });
+    }
+    if (client) b.clientName = client.name;
 
-    /* Uma matrícula por aluna. Quem já passou por ela (ou faltou na 1ª aula)
+    /* Uma matrícula por aluna e unidade. Quem já passou por ela (ou faltou na 1ª aula)
        não refaz o fluxo — o caminho dela agora é marcar pelo portal. Este
        bloqueio é do fluxo público; a Inêz continua podendo marcar o que
        precisar pelo painel (que não manda firstClass). O lead que não pagou
@@ -2546,7 +2559,7 @@ app.post(
       }
       if (jaFezMatricula(existente))
         return res.status(409).json({
-          error: "Você já tem a sua matrícula registrada — ela é uma só. " +
+          error: "Você já tem matrícula registrada nesta unidade. " +
             "Para marcar uma aula, entre na área do aluno com o seu CPF. Qualquer dúvida, chame a gente no WhatsApp. 💚",
         });
       volta = ehExAluna(existente);
@@ -2587,6 +2600,7 @@ app.post(
         : await prisma.slot.findFirst({ where: { date, time, unit } });
 
       if (slot) {
+        if (slot.unit !== unit) return res.status(409).json({ error: "O horário pertence a outra unidade." });
         if (turmaFechada(slot)) {
           if (!replicando) return res.status(409).json({ error: TURMA_FECHADA });
           pulos.lotada++; continue;
@@ -2597,7 +2611,7 @@ app.post(
           pulos.lotada++; continue;
         }
         if (replicando) {
-          const sit = await situacaoNaTurma(slot.id, b.clientName);
+          const sit = await situacaoNaTurma(slot.id, client || b.clientName);
           if (sit?.tipo === "ativa") { pulos.jaMarcada++; continue; }
           if (sit?.tipo === "liberada") { pulos.liberada++; continue; }
         }
@@ -2668,6 +2682,13 @@ app.post(
       /* Com código, o 1º pagamento sai da conta da campanha (vouchers.js) —
          sempre pela tabela de preços do servidor, nunca pelo `value` que veio
          da tela. A vaga na campanha ("os X primeiros") é ocupada aqui. */
+      if (!client) client = await ensureClient(b.clientName, b.phone, unit, [], b.cpf, b.email, b.firstClass, { birthday: b.birthday });
+      else if (entradaPublica) client = await withEnrollment(prisma, db =>
+        completarFicha(db, client, { cpf: b.cpf, email: b.email, birthday: b.birthday, firstClass: b.firstClass && !volta }));
+      if (entradaPublica && jaFezMatricula(client))
+        return res.status(409).json({ error: "Você já tem matrícula nesta unidade. Acesse a área do aluno." });
+      b.clientName = client.name;
+
       if (voucher && i === 0 && (ehMatricula || isAvulso)) {
         pagamentoVoucher = primeiroPagamentoComVoucher(voucher, {
           avulsa: isAvulso,
@@ -2698,8 +2719,10 @@ app.post(
 
       const booking = await prisma.booking.create({
         data: {
+          clientId: client.id,
+          clientId: client.id,
           clientName: b.clientName,
-          phone: b.phone || "",
+          phone: b.phone || client.phone || "",
           unit,
           date: slot.date,
           time: slot.time,
@@ -2720,13 +2743,6 @@ app.post(
       });
       criadas.push(booking);
 
-      /* Ficha que já existia (o lead que voltou) também passa por aqui: completa
-         CPF, e-mail e nascimento que faltavam — sem o CPF o portal não a acha
-         depois de pagar — e volta a ser "aluna nova" (firstClass), que a
-         expiração da tentativa anterior tinha desligado. */
-      if (!client) client = await ensureClient(b.clientName, b.phone, unit, [], b.cpf, b.email, b.firstClass, { birthday: b.birthday });
-      // a ex-aluna não é "aluna nova": a ficha só completa o que faltava
-      else if (entradaPublica) client = await completarFicha(client, { cpf: b.cpf, email: b.email, birthday: b.birthday, firstClass: b.firstClass && !volta });
       if (usoVoucher && i === 0) {
         await prisma.voucherUso.update({ where: { id: usoVoucher.id }, data: { bookingId: booking.id, clientId: client?.id || null } });
       }
@@ -2772,7 +2788,7 @@ app.post(
            `secondSlotId`/`slot2Id` de quando só existia o 2x. */
         if (freq && freq > 1) {
           const pedidos = Array.isArray(b.extraSlotIds) ? b.extraSlotIds : [b.secondSlotId || b.slot2Id];
-          const { extras } = await segurarHorariosExtras({ clientName: b.clientName, phone: b.phone }, slot, pedidos, freq);
+          const { extras } = await segurarHorariosExtras({ clientId: client.id, clientName: b.clientName, phone: b.phone || client.phone }, slot, pedidos, freq);
           criadas.push(...extras);
         }
       }
@@ -2837,6 +2853,7 @@ app.patch(
     if (req.body.slotId !== undefined && Number(req.body.slotId) !== cur.slotId) {
       const ns = await prisma.slot.findUnique({ where: { id: Number(req.body.slotId) } });
       if (!ns) return res.status(404).json({ error: "Horário não encontrado" });
+      if (ns.unit !== cur.unit) return res.status(409).json({ error: "Escolha um horário na unidade desta reserva." });
       if (barrarFeriado(res, ns.date, ns.unit)) return;
       if (turmaFechada(ns)) return res.status(409).json({ error: TURMA_FECHADA });
       const occ = await occupancy(ns.id);
@@ -2887,9 +2904,10 @@ app.delete(
          aluna ficava com a aula e com o crédito — 15/09/2026, 6 créditos
          assim. Quem quiser mesmo tirar a linha cancelada do caminho apaga
          aquela aula sozinha, olhando para ela. */
+      const client = await clientForPanelBooking(prisma, bk);
       const futuras = await prisma.booking.findMany({
         where: {
-          clientName: bk.clientName,
+          ...(client ? bookingWhere(client) : { id }),
           unit: bk.unit,
           time: bk.time,
           date: { gte: todayISO() },
@@ -2927,15 +2945,7 @@ app.delete(
    a Inêz. */
 async function registrarMatriculaPaga(booking) {
   if (!ehPagamentoDeMatricula(booking.paymentMethod)) return null;
-  let c = await prisma.client.findFirst({ where: { name: booking.clientName } });
-  if (!c && booking.phone) {
-    const digits = onlyDigits(booking.phone);
-    if (digits.length >= 8) {
-      c = await prisma.client.findFirst({
-        where: { phone: { contains: digits.slice(-8) } },
-      });
-    }
-  }
+  const c = await clientForPanelBooking(prisma, booking);
   if (!c) return null;
   /* Lead do site/WhatsApp (pendente) — ou a aluna da avulsa / nova do
      atendimento, que abriu a reserva pelo tablet ou pelo painel sem deixar de
@@ -2953,7 +2963,7 @@ async function registrarMatriculaPaga(booking) {
   // Se houver uma 2ª reserva de matrícula (ex.: plano 2x por semana) aguardando hold, confirma-a também:
   const outrasMatricula = await prisma.booking.findMany({
     where: {
-      clientName: booking.clientName,
+      ...bookingWhere(c),
       paymentMethod: MARCA_MATRICULA,
       status: "aguardando",
       id: { not: booking.id },
@@ -3058,15 +3068,7 @@ async function registrarMatriculaPaga(booking) {
 
 /* Confirmação e ativação de aluna em Aula Avulsa paga via Pix ou manual */
 async function registrarAulaAvulsaPaga(booking) {
-  let c = await prisma.client.findFirst({ where: { name: booking.clientName } });
-  if (!c && booking.phone) {
-    const digits = onlyDigits(booking.phone);
-    if (digits.length >= 8) {
-      c = await prisma.client.findFirst({
-        where: { phone: { contains: digits.slice(-8) } },
-      });
-    }
-  }
+  const c = await clientForPanelBooking(prisma, booking);
   if (!c) return null;
 
   // Aula avulsa/experimental com código de promoção: confirma o uso na campanha
@@ -3112,15 +3114,8 @@ async function sincronizarLeadsPagos() {
     if (!leads.length) return;
 
     for (const lead of leads) {
-      const leadPhoneDigits = onlyDigits(lead.phone || "");
       const bookingPaga = await prisma.booking.findFirst({
-        where: {
-          paid: true,
-          OR: [
-            { clientName: lead.name },
-            ...(leadPhoneDigits.length >= 8 ? [{ phone: { contains: leadPhoneDigits.slice(-8) } }] : []),
-          ],
-        },
+        where: { ...bookingWhere(lead), paid: true },
         orderBy: { id: "desc" },
       });
 
@@ -3194,7 +3189,7 @@ async function avisarMatriculaConfirmada(booking) {
       where: { bookingId: booking.id },
       data: { step: "done", bookingId: null, slotId: null, pendingName: null },
     });
-    const client = await prisma.client.findFirst({ where: { name: booking.clientName } });
+    const client = await clientForPanelBooking(prisma, booking);
     const portalUrl = client?.cpf ? `${WA_PORTAL_URL}?cpf=${client.cpf}` : WA_PORTAL_URL;
     const quando = fmtSlotBR({ date: booking.date, time: booking.time });
     // ex-aluna que acabou de voltar (registrarMatriculaPaga grava voltaAt antes daqui)
@@ -3203,10 +3198,10 @@ async function avisarMatriculaConfirmada(booking) {
        confirmação cita todos. Roda depois de registrarMatriculaPaga, que já
        confirmou os demais horários (marcados como aula do plano). Na 1ª semana
        só existem esses: a grade de 12 meses pula o que ela já tem. */
-    const daSemana = isMatricula
+    const daSemana = isMatricula && client
       ? (await prisma.booking.findMany({
           where: {
-            clientName: booking.clientName, status: { not: "cancelada" }, id: { not: booking.id },
+            ...bookingWhere(client), status: { not: "cancelada" }, id: { not: booking.id },
             date: { gte: booking.date }, paymentMethod: { in: [PGTO_PLANO, MARCA_MATRICULA] },
           },
         })).filter((b) => mesmaSemana(b.date, booking.date))
@@ -3276,8 +3271,8 @@ app.post(
 
       // Se já foi compensado e confirmado anteriormente:
       if (cur.paid) {
-        const c = await prisma.client.findFirst({ where: { name: cur.clientName } });
-        return res.json({ ...cur, matricula: c, pago: true });
+        const c = await clientForPanelBooking(prisma, cur);
+        return res.json({ ...cur, matricula: c ? safeClient(c) : null, pago: true });
       }
 
       const txid = cur.txid || txidBooking(cur.id);
@@ -3303,8 +3298,8 @@ app.post(
       }
 
       const updated = await prisma.booking.findUnique({ where: { id } });
-      const c = await prisma.client.findFirst({ where: { name: updated?.clientName } });
-      return res.json({ ...updated, matricula: c, pago: true });
+      const c = await clientForPanelBooking(prisma, updated);
+      return res.json({ ...updated, matricula: c ? safeClient(c) : null, pago: true });
     }
 
     // Baixa manual executada pelo painel administrativo (Inêz / atendente logada):
@@ -3338,12 +3333,6 @@ app.post(
    txidBooking / txidMensalidade / parseTxid moram em pixRegras.js (são puros e
    têm teste). */
 
-async function clientCpfByName(name) {
-  if (!name) return "";
-  const c = await prisma.client.findFirst({ where: { name } });
-  return (c?.cpf || "").replace(/\D/g, "");
-}
-
 /* Gera (ou reaproveita) a cobrança Pix de UMA reserva.
 
    Vive fora da rota porque o bot do WhatsApp precisa do mesmo Pix sem passar por
@@ -3354,7 +3343,7 @@ async function emitirPixDaReserva(booking, { cpf: cpfInformado, name, dueDate } 
     throw Object.assign(new Error(`Sicredi não configurado no servidor — falta: ${sicrediMissing().join(", ")}.`), { code: 400 });
   }
   if (booking.txid && booking.pixCode) return { txid: booking.txid, pixCode: booking.pixCode, reused: true };
-  const cpf = (cpfInformado || "").replace(/\D/g, "") || (await clientCpfByName(booking.clientName));
+  const cpf = (cpfInformado || "").replace(/\D/g, "") || ((await clientForPanelBooking(prisma, booking))?.cpf || "");
   if (!cpf) throw Object.assign(new Error("CPF do pagador é obrigatório. Cadastre o CPF da aluna antes de gerar a cobrança."), { code: 400 });
   /* Sem valor próprio não há o que cobrar: a aula está dentro da mensalidade
      do mês (o Pix dela se gera em /api/invoices, na aba Mensalistas). */
@@ -3404,8 +3393,9 @@ app.post(
     if (!booking) return res.json({ ok: true });
     if (soMatriculaPelaPortaPublica(req, res, booking)) return;
     // Cancela a reserva pendente não paga e demais horários da mesma matrícula
+    const client = await clientForPanelBooking(prisma, booking);
     const soltas = await prisma.booking.findMany({
-      where: { clientName: booking.clientName, paymentMethod: booking.paymentMethod, status: "aguardando", paid: false },
+      where: { ...(client ? bookingWhere(client) : { id }), paymentMethod: booking.paymentMethod, status: "aguardando", paid: false },
     });
     await prisma.booking.updateMany({
       where: { id: { in: soltas.map((b) => b.id) } },
@@ -3543,7 +3533,7 @@ async function confirmarPagamentoPorTxid(txid) {
     console.log(`[sicredi] pagamento confirmado — reserva ${booking.id}`);
     // Anúncios: a venda confirmada pelo banco. Dedup com o Pixel pelo event_id.
     if (booking.paymentMethod === "Aula Avulsa" || ehPagamentoDeMatricula(booking.paymentMethod)) {
-      const cli = await prisma.client.findFirst({ where: { name: booking.clientName } });
+      const cli = await clientForPanelBooking(prisma, booking);
       enviarEventoMeta({
         eventName: "Purchase",
         eventId: `purchase-${booking.id}`,
@@ -5486,19 +5476,15 @@ app.get("/api/relatorios/vendas", wrap(async (req, res) => {
     prisma.client.findMany({ select: { id: true, name: true, phone: true, unit: true, plan: true, matriculaStatus: true, matriculaAt: true, matriculaPainelAt: true, trialDate: true, weeklyFreq: true, voltaAt: true } }),
     prisma.booking.findMany({
       where: { paid: true, value: { gt: 0 }, paymentMethod: { notIn: [PGTO_PLANO, PGTO_REPOSICAO, PGTO_EXTRA] } },
-      select: { id: true, clientName: true, phone: true, unit: true, value: true, taxaMatricula: true, paymentMethod: true, paymentDate: true, txid: true, date: true },
+      select: { id: true, clientId: true, clientName: true, phone: true, unit: true, value: true, taxaMatricula: true, paymentMethod: true, paymentDate: true, txid: true, date: true },
     }),
     prisma.invoice.findMany({ where: { status: "pago", amountCents: { gt: 0 } } }),
     prisma.extraPass.findMany({ where: { status: { in: ["pago", "usado"] }, amountCents: { gt: 0 } } }),
   ]);
 
   const porId = new Map(clients.map((c) => [c.id, c]));
-  const porNome = new Map(clients.map((c) => [c.name, c]));
-  const clienteDaReserva = (b) => {
-    if (porNome.has(b.clientName)) return porNome.get(b.clientName);
-    const tel = onlyDigits(b.phone || "").slice(-8);
-    return tel.length === 8 ? clients.find((c) => onlyDigits(c.phone || "").endsWith(tel)) : null;
-  };
+  const clienteDaReserva = (booking) => resolveBookingClient(booking, clients);
+
   const unidade = (u) => u || "Sem unidade";
   const plano = (c) => (c?.weeklyFreq ? `${c.weeklyFreq}x por semana` : "");
 
@@ -5657,7 +5643,7 @@ async function carregarDadosAlunosLeads() {
     }),
     // para classificar a ficha como a tela Alunos (classificaFicha.js)
     prisma.booking.findMany({
-      select: { clientName: true, phone: true, status: true, paid: true, paymentMethod: true, value: true, holdUntil: true },
+      select: { clientId: true, clientName: true, unit: true, phone: true, status: true, paid: true, paymentMethod: true, value: true, holdUntil: true },
     }),
   ]);
 
@@ -6908,7 +6894,7 @@ async function marcarAulaRegularPortal(client, slotId, db = prisma) {
   const mensalista = client.plan === "mensalista";
   return db.booking.create({
     data: {
-      clientName: client.name, phone: client.phone || "", unit: slot.unit, date: slot.date, time: slot.time, prof: slot.prof || profFor(slot.unit),
+      clientId: client.id, clientName: client.name, phone: client.phone || "", unit: slot.unit, date: slot.date, time: slot.time, prof: slot.prof || profFor(slot.unit),
       slotId: slot.id,
       status: mensalista ? "confirmada" : "aguardando",
       value: 0,
@@ -7175,6 +7161,7 @@ async function criarGradeInicial12Meses(client, slotsBase) {
       }
       criadas.push(await prisma.booking.create({
         data: {
+          clientId: client.id,
           clientName: client.name,
           phone: client.phone || "",
           unit: alvo.unit,
@@ -7505,7 +7492,7 @@ async function abrirReservaDeMatricula(client, { weeklyFreq, mensalistaTipo, slo
   for (const [n, s] of slots.entries()) {
     reservas.push(await prisma.booking.create({
       data: {
-        clientName: client.name, phone: client.phone || "", unit: s.unit,
+        clientId: client.id, clientName: client.name, phone: client.phone || "", unit: s.unit,
         date: s.date, time: s.time, prof: s.prof, slotId: s.id,
         status: "aguardando",
         value: n === 0 ? total : 0,
@@ -7994,6 +7981,8 @@ app.post("/api/clients/:id/batch-book", wrap(async (req, res) => {
   const dates = Array.isArray(req.body?.dates) ? req.body.dates.filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)) : [];
   if (!unit || !time || !dates.length) return res.status(400).json({ error: "Informe unidade, horário e ao menos uma data." });
 
+  if (client.unit && client.unit !== unit) return res.status(409).json({ error: "Selecione o cadastro da aluna nesta unidade." });
+
   const alvos = [...new Set(dates)].sort();
 
   // Marcação replicada: as aulas criadas na mesma leva ganham um seriesId em
@@ -8013,7 +8002,7 @@ app.post("/api/clients/:id/batch-book", wrap(async (req, res) => {
     if (semVaga(slot, await occupancy(slot.id))) { pulos.cheia++; continue; }
     const b = await prisma.booking.create({
       data: {
-        clientName: client.name, phone: client.phone || "", unit, date, time, prof: slot.prof || profFor(unit),
+        clientId: client.id, clientName: client.name, phone: client.phone || "", unit, date, time, prof: slot.prof || profFor(unit),
         slotId: slot.id, seriesId, status: "confirmada", value: 0, paid: false, paymentMethod: PGTO_PLANO,
       },
     });
@@ -8045,7 +8034,7 @@ app.post("/api/clients/:id/batch-unbook", wrap(async (req, res) => {
 
   const alvos = await prisma.booking.findMany({
     where: {
-      clientName: client.name, unit, time,
+      ...bookingWhere(client), unit, time,
       date: { in: [...new Set(dates)], gte: todayISO() },
       status: { not: "cancelada" },
     },
@@ -9192,25 +9181,27 @@ const waDescricaoSlot = (s) => descricaoDaTurma(s);
 async function upsertClienteWa({ nome, phone, cpf, email, birthday, unit }) {
   const name = padronizarNome(nome);
   const cpfDigits = onlyDigits(cpf);
-  const existente = cpfDigits ? await prisma.client.findFirst({ where: { cpf: cpfDigits } }) : null;
-  if (existente) {
-    const patch = {};
-    if (phone && !existente.phone) patch.phone = phone;
-    if (email && !existente.email) patch.email = email;
-    if (birthday && !existente.birthday) patch.birthday = birthday;
-    if (unit && !existente.unit) patch.unit = unit;
-    // a ex-aluna que volta pelo robô não teve o cadastro feito aqui (volta.js)
-    if (!existente.origem && !ehExAluna(existente)) patch.origem = "whatsapp";
-    if (!Object.keys(patch).length) return existente;
-    return prisma.client.update({ where: { id: existente.id }, data: patch });
-  }
-  // sem etiqueta: "Lead" saiu do sistema (ver VALID_TAGS lá em cima)
-  return prisma.client.create({
-    data: {
-      name, phone: phone || "", email: email || null, cpf: cpfDigits || null,
-      unit: unit || UNITS[0], tags: "[]", firstClass: true, origem: "whatsapp",
-      status: "lead",
-    },
+  return withEnrollment(prisma, async db => {
+    const existente = await findEnrollment(db, { cpf: cpfDigits, name, phone, unit });
+    if (existente) {
+      const patch = {};
+      if (phone && !existente.phone) patch.phone = phone;
+      if (email && !existente.email) patch.email = email;
+      if (birthday && !existente.birthday) patch.birthday = birthday;
+      if (unit && !existente.unit) patch.unit = unit;
+      // a ex-aluna que volta pelo robô não teve o cadastro feito aqui (volta.js)
+      if (!existente.origem && !ehExAluna(existente)) patch.origem = "whatsapp";
+      if (!Object.keys(patch).length) return existente;
+      return db.client.update({ where: { id: existente.id }, data: patch });
+    }
+    // sem etiqueta: "Lead" saiu do sistema (ver VALID_TAGS lá em cima)
+    return db.client.create({
+      data: {
+        name, phone: phone || "", email: email || null, cpf: cpfDigits || null,
+        unit: unit || UNITS[0], tags: "[]", firstClass: true, origem: "whatsapp",
+        status: "lead",
+      },
+    });
   });
 }
 
@@ -9230,7 +9221,7 @@ async function upsertClienteWa({ nome, phone, cpf, email, birthday, unit }) {
    Horário que lotou, virou feriado, é de outra semana ou se sobrepõe a outro
    dela no mesmo dia fica de fora — a cobrança lista só os que entraram, e o
    que faltar vira aviso na ficha quando o pagamento cai. */
-async function segurarHorariosExtras({ clientName, phone }, slot, extraSlotIds, freq) {
+async function segurarHorariosExtras({ clientId, clientName, phone }, slot, extraSlotIds, freq) {
   const extras = [];
   const extraSlots = [];
   const ids = [...new Set((extraSlotIds || []).map(Number).filter((id) => id && id !== slot.id))].slice(0, Math.max(0, freq - 1));
@@ -9241,6 +9232,7 @@ async function segurarHorariosExtras({ clientName, phone }, slot, extraSlotIds, 
     if (semVaga(s, await occupancy(s.id))) continue;
     extras.push(await prisma.booking.create({
       data: {
+        clientId,
         clientName,
         phone: phone || "",
         unit: s.unit,
@@ -9273,7 +9265,7 @@ async function createWaBooking(client, slot, { weeklyFreq, extraSlotIds = [], pa
   const intencao = volta ? intencaoDaVolta(client, { freq, tipo: "fixo", agora: new Date() }) : null;
   const booking = await prisma.booking.create({
     data: {
-      clientName: client.name, phone: client.phone || "", unit: slot.unit,
+      clientId: client.id, clientName: client.name, phone: client.phone || "", unit: slot.unit,
       date: slot.date, time: slot.time, prof: slot.prof, slotId: slot.id,
       status: "aguardando",
       // Se avulso, cobra apenas o valor da aula avulsa sem taxa de matrícula
@@ -9287,7 +9279,7 @@ async function createWaBooking(client, slot, { weeklyFreq, extraSlotIds = [], pa
 
   const { extras, extraSlots } = isAvulso
     ? { extras: [], extraSlots: [] }
-    : await segurarHorariosExtras({ clientName: client.name, phone: client.phone }, slot, extraSlotIds, freq);
+    : await segurarHorariosExtras({ clientId: client.id, clientName: client.name, phone: client.phone }, slot, extraSlotIds, freq);
 
   const atualizado = await prisma.client.update({
     where: { id: client.id },
@@ -9317,21 +9309,17 @@ async function expirarReservaWa(booking) {
     where: { id: booking.id },
     data: { status: "cancelada", holdUntil: null, absenceReason: "Reserva não paga no prazo — vaga liberada" },
   });
-  /* Cancela também os demais horários da semana DESTA reserva (nascem no mesmo
-     instante, com o mesmo prazo). Só os de prazo vencido: o lead que voltou e
-     abriu uma reserva nova (ver sobrasDoLead) tem prazo correndo, e ela não
-     pode cair junto com a velha. */
-  await prisma.booking.updateMany({
+  const cli = await clientForPanelBooking(prisma, booking);
+  // Os horários adicionais vencem junto com a reserva da mesma ficha.
+  if (cli) await prisma.booking.updateMany({
     where: {
-      clientName: booking.clientName,
+      ...bookingWhere(cli),
       paymentMethod: MARCA_MATRICULA,
       status: "aguardando",
-      OR: [{ holdUntil: null }, { holdUntil: { lte: new Date(Date.now() + 60_000) } }],
+      AND: [{ OR: [{ holdUntil: null }, { holdUntil: { lte: new Date(Date.now() + 60_000) } }] }],
     },
     data: { status: "cancelada", holdUntil: null, absenceReason: "Reserva não paga no prazo — vaga liberada" },
   });
-  // Se a reserva expirou sem pagamento concluído, garante status como lead
-  const cli = await prisma.client.findFirst({ where: { name: booking.clientName } });
   // A ex-aluna que tentou voltar e não pagou continua ex-aluna (volta.js), não vira lead.
   if (cli && !ehExAluna(cli) && cli.matriculaStatus !== "paga" && cli.matriculaStatus !== "convertida" && cli.plan !== "mensalista") {
     await prisma.client.update({
@@ -9845,6 +9833,9 @@ async function handleWaMessage(msg) {
       birthday: conv.pendingBirthday || null,
       unit: slot.unit,
     });
+    if (jaFezMatricula(client)) {
+      return waSend(msg.from, `Você já tem cadastro nesta unidade. Acesse o Portal da Aluna: ${WA_PORTAL_URL}`);
+    }
     console.log(`[wa] cadastro via WhatsApp: ${client.name} (ficha ${client.id}, CPF ${cpf.slice(0, 3)}***).`);
 
     /* Com código confirmado: a conta sai da campanha e a vaga nela é ocupada
@@ -10069,7 +10060,7 @@ Toque abaixo para escolher 👇`,
       return waSend(msg.from, "Não encontrei essa aula no seu nome. Me chama que eu te ajudo. 💚");
     }
     if (b.status === "cancelada") return waSend(msg.from, "Essa aula já está liberada. 💚");
-    const client = await prisma.client.findFirst({ where: { name: b.clientName } });
+    const client = await clientForPanelBooking(prisma, b);
     if (!client) return waSend(msg.from, `Não achei seu cadastro. Me chama neste número:\n📞 ${WA_ATENDENTE}`);
     const r = await liberarAula(client, b, { absenceReason: "Avisou pelo WhatsApp que não poderá ir" });
     return waSend(msg.from,
@@ -10220,7 +10211,7 @@ Toque abaixo para escolher 👇`,
   if (conv.step === "cpf") {
     const cpf = onlyDigits(body);
     if (!cpfValido(cpf)) return telaCpf("Esse CPF não parece válido 🤔. Confere pra mim? ");
-    let existente = await prisma.client.findFirst({ where: { cpf } });
+    let existente = await findEnrollment(prisma, { cpf, unit: conv.unit || UNITS[0] });
     await setConv({ cpf, clientId: existente?.id ?? null });
     conv = { ...conv, cpf, clientId: existente?.id ?? null };
 
@@ -10461,25 +10452,19 @@ app.post(
     const name = padronizarNome(req.body.name);
     if (!name) return res.status(400).json({ error: "name é obrigatório" });
     const cpfDigits = onlyDigits(cpf);
-    if (cpfDigits) {
-      if (!validarCPF(cpfDigits)) {
-        return res.status(400).json({ error: "CPF inválido. Verifique os números digitados." });
-      }
-      const existente = await prisma.client.findFirst({ where: { cpf: cpfDigits } });
-      if (existente) {
-        return res.status(409).json({ error: `Esse CPF já está cadastrado para ${existente.name}. Edite o cadastro dela em vez de criar um novo.` });
-      }
-    }
-    const client = await prisma.client.create({
-      data: {
-        name, phone: phone || "", email: (email || "").trim() || null, cpf: onlyDigits(cpf) || null, unit: unit || UNITS[0], tags: JSON.stringify(tags || []), notes: notes || "",
-        birthday: birthday || null, level: level || null, firstClass: !!firstClass,
-        plan: plan === "mensalista" ? "mensalista" : "avulso",
-        mensalistaTipo: mensalistaTipo === "escala" ? "escala" : "fixo",
-        monthlyValue: monthlyValue === "" || monthlyValue == null ? null : Number(monthlyValue),
-        billingDay: billingDay === "" || billingDay == null ? null : Math.min(28, Math.max(1, parseInt(billingDay, 10) || 0)) || null,
-      },
-    });
+    if (cpfDigits && !validarCPF(cpfDigits))
+      return res.status(400).json({ error: "CPF inválido. Verifique os números digitados." });
+    const unidade = unit || UNITS[0];
+    if (!SETTINGS.units.includes(unidade)) return res.status(400).json({ error: "Escolha uma unidade válida." });
+    const client = await withEnrollment(prisma, db => createEnrollment(db, {
+      name, phone: phone || "", email: (email || "").trim() || null, cpf: cpfDigits || null,
+      unit: unidade, tags: JSON.stringify(tags || []), notes: notes || "",
+      birthday: birthday || null, level: level || null, firstClass: !!firstClass,
+      plan: plan === "mensalista" ? "mensalista" : "avulso",
+      mensalistaTipo: mensalistaTipo === "escala" ? "escala" : "fixo",
+      monthlyValue: monthlyValue === "" || monthlyValue == null ? null : Number(monthlyValue),
+      billingDay: billingDay === "" || billingDay == null ? null : Math.min(28, Math.max(1, parseInt(billingDay, 10) || 0)) || null,
+    }));
     res.json(client);
   })
 );
@@ -10495,18 +10480,14 @@ app.patch(
     if (email !== undefined) data.email = (email || "").trim() || null;
     if (cpf !== undefined) {
       const cpfDigits = onlyDigits(cpf);
-      if (cpfDigits) {
-        if (!validarCPF(cpfDigits)) {
-          return res.status(400).json({ error: "CPF inválido. Verifique os números digitados." });
-        }
-        const existente = await prisma.client.findFirst({ where: { cpf: cpfDigits, NOT: { id } } });
-        if (existente) {
-          return res.status(409).json({ error: `Esse CPF já está cadastrado para ${existente.name}.` });
-        }
-      }
+      if (cpfDigits && !validarCPF(cpfDigits))
+        return res.status(400).json({ error: "CPF inválido. Verifique os números digitados." });
       data.cpf = cpfDigits || null;
     }
-    if (unit !== undefined) data.unit = unit;
+    if (unit !== undefined) {
+      if (!SETTINGS.units.includes(unit)) return res.status(400).json({ error: "Escolha uma unidade válida." });
+      data.unit = unit;
+    }
     if (tags !== undefined) data.tags = JSON.stringify(tags);
     if (notes !== undefined) data.notes = notes;
     if (birthday !== undefined) data.birthday = birthday || null;
@@ -10525,22 +10506,26 @@ app.patch(
     if (monthlyValue !== undefined) data.monthlyValue = monthlyValue === "" || monthlyValue == null ? null : Number(monthlyValue);
     if (billingDay !== undefined) data.billingDay = billingDay === "" || billingDay == null ? null : Math.min(28, Math.max(1, parseInt(billingDay, 10) || 0)) || null;
 
-    const antes = await prisma.client.findUnique({ where: { id } });
-    if (!antes) return res.status(404).json({ error: "Cadastro não encontrado." });
-
-    /* MUDOU DE NOME: a aula é ligada à aluna pelo NOME (Booking.clientName),
-       não pelo id. Trocar só a ficha deixaria todo o histórico órfão — a aluna
-       apareceria com zero aula e a agenda com uma pessoa que não existe mais.
-       Por isso o nome novo desce junto para as aulas e a lista de espera, tudo
-       na mesma transação: ou tudo muda, ou nada muda. */
-    const trocouNome = data.name !== undefined && data.name && data.name !== antes.name;
-    const client = await prisma.$transaction(async tx => {
-      const updated = await tx.client.update({ where: { id }, data });
-      if (trocouNome) {
-        await tx.booking.updateMany({ where: { clientName: antes.name }, data: { clientName: data.name } });
-        await tx.waitlist.updateMany({ where: { name: antes.name }, data: { name: data.name } });
+    const { client, antes, trocouNome } = await withEnrollment(prisma, async tx => {
+      const antes = await tx.client.findUnique({ where: { id } });
+      if (!antes) throw Object.assign(new Error("Cadastro não encontrado."), { status: 404 });
+      await checkEnrollmentChange(tx, antes, data);
+      const trocouNome = !!data.name && data.name !== antes.name;
+      if (trocouNome || (data.unit !== undefined && data.unit !== antes.unit)) {
+        await bindPortalBookingScope(tx, antes, { allowUniqueName: true });
+        await tx.booking.updateMany({
+          where: bookingWhere(antes),
+          data: { clientId: id, ...(trocouNome ? { clientName: data.name } : {}) },
+        });
+        if (trocouNome) {
+          await tx.waitlist.updateMany({
+            where: { name: antes.name, phone: antes.phone || "", ...(antes.unit ? { slot: { unit: antes.unit } } : {}) },
+            data: { name: data.name },
+          });
+        }
       }
-      return updated;
+      const client = await tx.client.update({ where: { id }, data });
+      return { client, antes, trocouNome };
     });
     if (trocouNome) console.log(`[nome] "${antes.name}" → "${data.name}" (aulas e lista de espera atualizadas)`);
 
@@ -10580,7 +10565,7 @@ async function limparGradeRecorrenteAoVirarEscala(client) {
 
   const removidas = await prisma.booking.deleteMany({
     where: {
-      clientName: client.name,
+      ...bookingWhere(client),
       date: { gt: fimSemana },
       status: { not: "cancelada" },
       paymentMethod: PGTO_PLANO,
@@ -10749,11 +10734,10 @@ async function reverterUltimoUndo() {
   if (action.type === "excluir_aluna") {
     // Recria a aluna excluída
     const { id, createdAt, ...clientData } = action.client;
-    const novoClient = await prisma.client.create({
-      data: {
-        ...clientData,
-        status: "ativo",
-      },
+    const novoClient = await withEnrollment(prisma, async tx => {
+      const restored = await createEnrollment(tx, { ...clientData, status: "ativo" });
+      await tx.booking.updateMany({ where: { clientId: id }, data: { clientId: restored.id } });
+      return restored;
     });
 
     let aulasRestauradas = 0;
@@ -10777,6 +10761,7 @@ async function reverterUltimoUndo() {
 
         await prisma.booking.create({
           data: {
+            clientId: novoClient.id,
             clientName: novoClient.name,
             phone: novoClient.phone || b.phone || "",
             unit: b.unit,
@@ -11097,7 +11082,7 @@ app.delete(
 
     // Salva snapshot para Ctrl+Z
     const aulas = await prisma.booking.findMany({
-      where: { clientName: cli.name, date: { gte: todayISO() } },
+      where: { ...bookingWhere(cli), date: { gte: todayISO() } },
     });
     const invoices = await prisma.invoice.findMany({
       where: { clientId: id },
@@ -11112,8 +11097,8 @@ app.delete(
     });
 
     // remove as aulas futuras e a lista de espera da pessoa; o histórico passado é mantido
-    await prisma.booking.deleteMany({ where: { clientName: cli.name, date: { gte: todayISO() } } });
-    await prisma.waitlist.deleteMany({ where: { name: cli.name } });
+    await prisma.booking.deleteMany({ where: { ...bookingWhere(cli), date: { gte: todayISO() } } });
+    await prisma.waitlist.deleteMany({ where: { name: cli.name, phone: cli.phone || "", ...(cli.unit ? { slot: { unit: cli.unit } } : {}) } });
     await prisma.client.delete({ where: { id } }); // mensalidades caem junto (cascade)
     res.json({ ok: true, canUndo: true });
   })
@@ -11152,9 +11137,11 @@ app.post(
     if (turmaFechada(w.slot)) return res.status(409).json({ error: TURMA_FECHADA });
     const occ = await occupancy(w.slotId);
     if (occ >= w.slot.capacity) return res.status(409).json({ error: "Turma ainda está lotada." });
+    const client = await ensureClient(w.name, w.phone, w.slot.unit, []);
     const booking = await prisma.booking.create({
       data: {
-        clientName: w.name,
+        clientId: client.id,
+        clientName: client.name,
         phone: w.phone || "",
         unit: w.slot.unit,
         date: w.slot.date,
@@ -11165,7 +11152,6 @@ app.post(
         value: 0,
       },
     });
-    await ensureClient(w.name, w.phone, w.slot.unit, []);
     await prisma.waitlist.delete({ where: { id } });
     res.json(booking);
   })
@@ -11207,35 +11193,30 @@ app.get(
 app.post(
   "/api/portal/:phone/book",
   wrap(async (req, res) => {
-    const rawPhone = req.params.phone;
-    const phone = onlyDigits(rawPhone);
+    const client = req.portalClient;
     const slot = await prisma.slot.findUnique({ where: { id: Number(req.body.slotId) } });
     if (!slot) return res.status(404).json({ error: "Horário não encontrado." });
+    if (client.unit && client.unit !== slot.unit) return res.status(403).json({ error: "A aula pertence a outra unidade." });
     if (barrarFeriado(res, slot.date, slot.unit)) return;
     if (turmaFechada(slot)) return res.status(409).json({ error: TURMA_FECHADA });
     if ((await occupancy(slot.id)) >= slot.capacity) return res.status(409).json({ error: "Esta turma acabou de lotar. Escolha outro horário." });
-    const cli = (await prisma.client.findMany()).find((c) => onlyDigits(c.phone) === phone);
-    const clientName = (cli && cli.name) || padronizarNome(req.body.name);
-    if (!clientName) return res.status(400).json({ error: "Informe seu nome." });
     const booking = await prisma.booking.create({
-      data: { clientName, phone: rawPhone, unit: slot.unit, date: slot.date, time: slot.time, prof: slot.prof, slotId: slot.id, status: "aguardando", value: 0 },
+      data: { clientId: client.id, clientName: client.name, phone: client.phone, unit: slot.unit, date: slot.date, time: slot.time, prof: slot.prof, slotId: slot.id, status: "aguardando", value: 0 },
     });
-    // sem etiqueta: "Lead" saiu do sistema (ver VALID_TAGS lá em cima)
-    if (!cli) await prisma.client.create({ data: { name: clientName, phone: rawPhone, unit: slot.unit, tags: "[]", notes: "Cadastrou-se pelo portal do aluno." } });
     res.json(booking);
   })
 );
 
-async function ownedBooking(phone, bookingId) {
+async function ownedBooking(client, bookingId) {
   const b = await prisma.booking.findUnique({ where: { id: Number(bookingId) } });
-  if (!b || onlyDigits(b.phone) !== onlyDigits(phone)) return null;
+  if (!ownsPortalBooking(client, b)) return null;
   return b;
 }
 
 app.post(
   "/api/portal/:phone/cancel/:bookingId",
   wrap(async (req, res) => {
-    const b = await ownedBooking(req.params.phone, req.params.bookingId);
+    const b = await ownedBooking(req.portalClient, req.params.bookingId);
     if (!b) return res.status(403).json({ error: "Marcação não encontrada para este WhatsApp." });
     const cancelada = await prisma.booking.update({ where: { id: b.id }, data: { status: "cancelada" } });
     await fecharPixDasReservas([b], "reserva cancelada pela aluna");
@@ -11246,7 +11227,7 @@ app.post(
 app.post(
   "/api/portal/:phone/absence/:bookingId",
   wrap(async (req, res) => {
-    const b = await ownedBooking(req.params.phone, req.params.bookingId);
+    const b = await ownedBooking(req.portalClient, req.params.bookingId);
     if (!b) return res.status(403).json({ error: "Marcação não encontrada para este WhatsApp." });
     res.json(await prisma.booking.update({ where: { id: b.id }, data: { attendance: "falta", absenceReason: (req.body.reason || "").slice(0, 500) } }));
   })
@@ -11467,7 +11448,7 @@ app.post("/api/feriados/:date/cancelar-aulas", wrap(async (req, res) => {
       alunas.push({ bookingId: b.id, clientName: b.clientName, date: b.date, unit: b.unit, recesso: false, tipo: "nada", texto: "feriado — sem crédito" });
       continue;
     }
-    const client = fichas.find((c) => c.name === b.clientName) || null;
+    const client = resolveBookingClient(b, fichas);
     let r;
     try {
       // A validade conta do dia em que a escola volta a abrir (01/12/2026)
@@ -11556,33 +11537,27 @@ function clientPodeAcessarPortal(client) {
   return { ok: true };
 }
 
-// Localiza o aluno(a) pelo CPF (somente dígitos)
-async function clientByCpf(cpfRaw) {
-  if (typeof cpfRaw !== "string") return null;
-  const cpf = onlyDigits(cpfRaw);
-  if (cpf.length !== 11) return null;
-  return prisma.client.findFirst({ where: { cpf } });
+// Cada sessão usa o ID da ficha da unidade selecionada.
+async function clientByCpf(cpf, unit) {
+  return selectPortalEnrollment(await portalEnrollments(prisma, cpf), unit);
 }
 
-// Verifica se o CPF está cadastrado e se já tem PIN
 app.post("/api/auth/check", wrap(async (req, res) => {
+  res.set("Cache-Control", "no-store");
   if (onlyDigits(req.body.cpf).length !== 11) return res.status(400).json({ error: "Informe um CPF válido (11 dígitos)." });
-  let client = await clientByCpf(req.body.cpf);
+  const clients = await portalEnrollments(prisma, req.body.cpf);
+  const units = [...new Set(clients.map(client => client.unit))];
+  if (units.length > 1 && !req.body.unit) return res.json({ exists: true, units });
+  let client = selectPortalEnrollment(clients, req.body.unit);
   if (!client) return res.json({ exists: false, hasPin: false });
 
   // Auto-cura: se estiver como lead/pendente mas já tiver aula paga, ativa antes de verificar
   if (client.status === "lead" || client.matriculaStatus === "pendente") {
-    const leadPhoneDigits = onlyDigits(client.phone || "");
     const bookingPaga = await prisma.booking.findFirst({
-      where: {
-        paid: true,
-        OR: [
-          { clientName: client.name },
-          ...(leadPhoneDigits.length >= 8 ? [{ phone: { contains: leadPhoneDigits.slice(-8) } }] : []),
-        ],
-      },
+      where: { ...bookingWhere(client), paid: true },
       orderBy: { id: "desc" },
     });
+
     if (bookingPaga) {
       if (ehPagamentoDeMatricula(bookingPaga.paymentMethod) || client.plan === "mensalista" || (client.weeklyFreq && client.weeklyFreq > 0)) {
         await registrarMatriculaPaga(bookingPaga);
@@ -11611,11 +11586,12 @@ app.post("/api/auth/check", wrap(async (req, res) => {
       exAluna: !!pode.exAluna,
       error: pode.motivo,
       leadPendente: pode.leadPendente || false,
+      unit: client.unit,
       exists: true,
       hasPin: !!client.pin,
     });
   }
-  res.json({ exists: true, hasPin: !!client.pin, clientId: client.id });
+  res.json({ exists: true, hasPin: !!client.pin, clientId: client.id, unit: client.unit });
 }));
 
 // Criação, login, logout e redefinição segura do PIN: portalAuth.js.
@@ -11694,7 +11670,7 @@ const SELECT_FICHA_FUNIL = {
   origem: true, createdAt: true,
 };
 const SELECT_RESERVA_FUNIL = {
-  clientName: true, paymentMethod: true, value: true, status: true, paid: true, paymentDate: true,
+  clientId: true, unit: true, clientName: true, paymentMethod: true, value: true, status: true, paid: true, paymentDate: true,
   date: true, time: true, attendance: true, createdAt: true,
 };
 const SELECT_CONVERSA_FUNIL = { phone: true, step: true, clientId: true, lastInboundAt: true };
@@ -11757,7 +11733,7 @@ async function recalcularLead(id) {
   const l = await prisma.lead.findUnique({ where: { id } });
   if (!l) return null;
   const ficha = l.clientId ? await prisma.client.findUnique({ where: { id: l.clientId }, select: SELECT_FICHA_FUNIL }) : null;
-  const reservas = ficha ? await prisma.booking.findMany({ where: { clientName: ficha.name }, select: SELECT_RESERVA_FUNIL }) : [];
+  const reservas = ficha ? await prisma.booking.findMany({ where: bookingWhere(ficha), select: SELECT_RESERVA_FUNIL }) : [];
   const conversa = ficha ? null : await conversaDoTelefone(l.phoneKey);
   return atualizarLead(l, { ficha, reservas, conversa, hoje: todayISO() });
 }
@@ -11868,7 +11844,8 @@ async function sincronizarFunil() {
     const ficha = l.clientId ? fichaPorId.get(l.clientId) || null : null;
     await atualizarLead(l, {
       ficha,
-      reservas: ficha ? reservasPorNome.get(ficha.name) || [] : [],
+      reservas: ficha ? (reservasPorNome.get(ficha.name) || []).filter(b =>
+        b.clientId != null ? b.clientId === ficha.id : (!ficha.unit || b.unit === ficha.unit)) : [],
       conversa: !ficha && l.phoneKey ? convPorChave.get(l.phoneKey) || null : null,
       hoje,
       nova: novas.has(l.id),
@@ -11947,14 +11924,17 @@ async function registrarLeadDoSite(client, { utm, unit, sessao } = {}) {
   const key = chaveTelefone(client.phone) || null;
   const origem = origemDaUtm(u);
   let lead = await prisma.lead.findUnique({ where: { clientId: client.id } });
-  if (!lead && key) lead = await prisma.lead.findFirst({ where: { phoneKey: key, clientId: null }, orderBy: { createdAt: "asc" } });
+  if (!lead && key) lead = await prisma.lead.findFirst({
+    where: { phoneKey: key, clientId: null, OR: [{ unit: client.unit || unit || null }, { unit: null }] },
+    orderBy: { createdAt: "asc" },
+  });
   /* A lead do passo "Seus dados" DESTA visita (fase 2). O telefone que ela
      digitou ali pode não ser o da ficha: quem volta com o mesmo CPF cai na
      ficha antiga, que tem outro número. Sem isto, a lead do site ficava solta
      em "Primeiro contato" mesmo depois de ela marcar. */
   const visita = SESSAO_RE.test(String(sessao || "")) ? await prisma.siteVisita.findUnique({ where: { id: String(sessao) } }) : null;
   const daVisita = visita?.leadId ? await prisma.lead.findUnique({ where: { id: visita.leadId } }) : null;
-  if (daVisita && !daVisita.clientId && daVisita.id !== lead?.id) {
+  if (daVisita && !daVisita.clientId && (!daVisita.unit || daVisita.unit === client.unit) && daVisita.id !== lead?.id) {
     lead = lead ? (await mesclarLeads(lead, daVisita)).fica : daVisita;
     await prisma.siteVisita.update({ where: { id: visita.id }, data: { leadId: lead.id } });
   }
