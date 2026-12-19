@@ -2,10 +2,12 @@
 <html lang="pt-BR">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Fios que Curam — Sistema de Gestão</title>
   <link rel="icon" href="/logo-1.PNG" />
   <link rel="apple-touch-icon" href="/logo-1.PNG" />
+  <link rel="stylesheet" href="/src/abertura.css" />
+  <script src="/pwa-entry.js"></script>
   <!-- Pixel da Meta: o próprio script só ativa em /agendar (nunca no painel/portal) -->
   <script src="/visita.js"></script>
   <script src="/meta-pixel.js"></script>
@@ -14,6 +16,48 @@
   <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600&family=Nunito+Sans:wght@400;600;700;800&display=swap" rel="stylesheet" />
 </head>
 <body>
+  <!-- Fora do root do React para aparecer antes do primeiro render do aplicativo. -->
+  <template id="abertura-pwa">
+    <div class="abertura" aria-hidden="true">
+      <div class="abertura-manchas">
+        <span class="abertura-mancha abertura-mancha-1"></span>
+        <span class="abertura-mancha abertura-mancha-2"></span>
+        <span class="abertura-mancha abertura-mancha-3"></span>
+      </div>
+      <div class="abertura-marca">
+        <span class="abertura-brilho"></span>
+        <picture>
+          <source media="(prefers-color-scheme: dark)" srcset="/abertura/escuro.png" />
+          <img class="abertura-logo" src="/abertura/claro.png" width="352" height="352" fetchpriority="high" alt="" />
+        </picture>
+        <span class="abertura-reflexo"></span>
+      </div>
+    </div>
+  </template>
+  <script>
+    (() => {
+      const modelo = document.getElementById("abertura-pwa");
+      const html = document.documentElement;
+      if (!html.dataset.abertura) return modelo.remove();
+      const tela = modelo.content.firstElementChild;
+      modelo.replaceWith(tela);
+
+      const reduzir = matchMedia("(prefers-reduced-motion: reduce)").matches;
+      const espera = setTimeout(sair, reduzir ? 300 : 1350);
+      function sair() {
+        clearTimeout(espera);
+        tela.removeEventListener("pointerdown", sair);
+        window.removeEventListener("keydown", sair);
+        tela.classList.add("abertura-saindo");
+        setTimeout(() => {
+          tela.remove();
+          delete html.dataset.abertura;
+        }, reduzir ? 0 : 400);
+      }
+      tela.addEventListener("pointerdown", sair);
+      window.addEventListener("keydown", sair);
+    })();
+  </script>
   <div id="root"></div>
   <script type="module" src="/src/main.jsx"></script>
 </body>

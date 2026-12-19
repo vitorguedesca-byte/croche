@@ -1,2 +1,7 @@
 node_modules
+.qa
+.env
+.env.*
+*.log
+vite.config.js.timestamp-*
 dist
