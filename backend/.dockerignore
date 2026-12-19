@@ -1,4 +1,6 @@
 node_modules
+.qa
+*.log
 certs
 .env
 .env.*

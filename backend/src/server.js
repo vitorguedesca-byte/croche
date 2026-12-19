@@ -3,6 +3,17 @@ import { createAccessControl } from "./accessControl.js";
 import { auditRequestContext, createDataAuditRoutes, DATA_AUDIT_TABLE_SQL, withAuditContext } from "./dataAudit.js";
 import { can, filterState, podeAutorizarExcecaoReposicao } from "./accessPolicy.js";
 import { createPortalAuth } from "./portalAuth.js";
+import { criarGestaoFinanceira } from "./gestaoFinanceira.js";
+import { criarAulasMinistradas } from "./aulasMinistradas.js";
+import { criarBeneficios } from "./beneficios.js";
+import { criarFotosPerfil } from "./fotosPerfil.js";
+import { criarAprendizado } from "./aprendizado.js";
+import { criarRecibos } from "./recibos.js";
+import { criarAcompanhamento } from "./acompanhamento.js";
+import { criarPush } from "./push.js";
+import { criarChaves } from "./chaves.js";
+import { relatorioMensal } from "./relatorioMensal.js";
+import { criarOfertasDeVaga } from "./ofertasDeVaga.js";
 import { createEnrollment, findEnrollment, checkEnrollmentChange, withEnrollment, portalEnrollments, selectPortalEnrollment } from "./clientEnrollment.js";
 import { bindPortalBookingScope, bookingWhere, clientForPanelBooking, ownsPortalBooking, resolveBookingClient } from "./portalBookingScope.js";
 import { waWebhookJson } from "./waWebhookAuth.js";
@@ -206,6 +217,7 @@ const app = express();
 app.use(cors());
 // Antes do parser geral e de qualquer efeito colateral do webhook.
 app.post("/api/wa/webhook", ...waWebhookJson());
+app.use("/api/gestao-financeira/extrato", express.json({ limit: "3mb" }));
 app.use(express.json());
 app.use(auditRequestContext);
 // Garantir UTF-8 em todas as respostas JSON da API
@@ -216,6 +228,7 @@ app.use("/api", (_req, res, next) => { res.setHeader("Content-Type", "applicatio
    Rotas públicas (site, portal do aluno, webhook) ficam liberadas. */
 // rotas que NÃO exigem login (site público, portal do aluno, webhooks)
 const PUBLIC_API = [
+  ["POST", /^\/api\/auth\/chaves\/(aluna|equipe)\/(iniciar|entrar)$/],
   ["GET", /^\/api\/health$/],
   ["GET", /^\/api\/admin\/exists$/],
   ["POST", /^\/api\/admin\/(login|setup|register)$/],
@@ -3602,9 +3615,11 @@ async function confirmarPagamentoPorTxid(txid) {
     }
     const horarioPix = Date.parse(cob.pix?.[0]?.horario);
     const paidAt = Number.isFinite(horarioPix) ? diaBR(horarioPix) : todayISO();
+    const doBanco = Math.round(Number(cob.pix?.[0]?.valor ?? cob?.valor?.original) * 100);
+    const recebidoCents = Number.isSafeInteger(doBanco) && doBanco > 0 ? doBanco : null;
     const { count } = await prisma.invoice.updateMany({
       where: { id: invoice.id, status: { not: "pago" } },
-      data: { status: "pago", paidAt, pagoPorTxid: txid },
+      data: { status: "pago", paidAt, pagoPorTxid: txid, recebidoCents },
     });
     // Outra consulta já deu baixa. Reavalia para distinguir repetição de Pix em dobro.
     if (!count) return confirmarPagamentoPorTxid(txid);
@@ -3620,9 +3635,8 @@ async function confirmarPagamentoPorTxid(txid) {
        tipo de diferença que vira desconfiança. Sem o valor do banco, vale a
        conta da data em que o QR guardado foi precificado (`encargosAte`). */
     const dona = await prisma.client.findUnique({ where: { id: invoice.clientId } });
-    const doBanco = Math.round(Number(cob?.valor?.original) * 100);
-    const pagoCents = doBanco > 0
-      ? doBanco
+    const pagoCents = recebidoCents
+      ? recebidoCents
       : invoice.encargosAte
         ? encargosDe(invoice, invoice.encargosAte).totalCents
         : invoice.amountCents;
@@ -4075,17 +4089,17 @@ app.post("/api/invoices/:id/pay", wrap(async (req, res) => {
   let inv;
   try {
     const pagamento = pacoteUsoId == null ? null : pagamentoPorFora({ data: paidAt, forma });
-    const where = pagamento ? await filtroBaixaDePacote(id, pacoteUsoId, pagamento.data) : { id };
+    const where = pagamento ? await filtroBaixaDePacote(id, pacoteUsoId, pagamento.data) : { id, status: "pendente" };
     inv = await prisma.invoice.update({
       where,
       data: {
         status: "pago", paidAt: pagamento?.data || paidAt || todayISO(),
-        baixaManual: !!pagamento || req.body?.manual !== false,
+        baixaManual: !!pagamento || req.body?.manual !== false, recebidoCents: null, pagoPorTxid: null,
       },
     });
   } catch (e) {
+    if (e.code === "P2025") return res.status(409).json({ error: "Esta cobrança não está mais em aberto. Atualize a tela antes de dar baixa." });
     if (pacoteUsoId == null) throw e;
-    if (e.code === "P2025") return res.status(409).json({ error: "A cobrança do pacote foi alterada ou já está quitada. Atualize a tela." });
     if (!Number.isInteger(e.code)) throw e;
     return res.status(e.code).json({ error: e.message });
   }
@@ -5465,21 +5479,18 @@ app.post("/api/invoices/gerar-mes", wrap(async (_req, res) => {
    A fatura "nasceu da reserva" quando tem o mesmo txid, ou — baixa manual, sem
    txid — quando é da mesma aluna e foi paga no mesmo dia da reserva.
    Unidade: a da reserva (matrícula, taxa, avulsa) ou a da ficha da aluna. */
-app.get("/api/relatorios/vendas", wrap(async (req, res) => {
-  const ehDia = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s);
-  const de = String(req.query.de || ""), ate = String(req.query.ate || "");
-  if (!ehDia(de) || !ehDia(ate) || de > ate) return res.status(400).json({ error: "Período inválido." });
+async function carregarVendas(de, ate, db = prisma) {
   const noPeriodo = (d) => !!d && d >= de && d <= ate;
   const dia = (v) => String(v || "").slice(0, 10);
 
   const [clients, reservas, faturas, passes] = await Promise.all([
-    prisma.client.findMany({ select: { id: true, name: true, phone: true, unit: true, plan: true, matriculaStatus: true, matriculaAt: true, matriculaPainelAt: true, trialDate: true, weeklyFreq: true, voltaAt: true } }),
-    prisma.booking.findMany({
+    db.client.findMany({ select: { id: true, name: true, phone: true, unit: true, plan: true, matriculaStatus: true, matriculaAt: true, matriculaPainelAt: true, trialDate: true, weeklyFreq: true, voltaAt: true } }),
+    db.booking.findMany({
       where: { paid: true, value: { gt: 0 }, paymentMethod: { notIn: [PGTO_PLANO, PGTO_REPOSICAO, PGTO_EXTRA] } },
       select: { id: true, clientId: true, clientName: true, phone: true, unit: true, value: true, taxaMatricula: true, paymentMethod: true, paymentDate: true, txid: true, date: true },
     }),
-    prisma.invoice.findMany({ where: { status: "pago", amountCents: { gt: 0 } } }),
-    prisma.extraPass.findMany({ where: { status: { in: ["pago", "usado"] }, amountCents: { gt: 0 } } }),
+    db.invoice.findMany({ where: { status: "pago", amountCents: { gt: 0 } } }),
+    db.extraPass.findMany({ where: { status: { in: ["pago", "usado"] }, amountCents: { gt: 0 } } }),
   ]);
 
   const porId = new Map(clients.map((c) => [c.id, c]));
@@ -5511,7 +5522,7 @@ app.get("/api/relatorios/vendas", wrap(async (req, res) => {
   for (const { b, c } of vendas) {
     const pagoEm = b.paymentDate || b.date;
     if (!noPeriodo(pagoEm)) continue;
-    const base = { data: pagoEm, unidade: unidade(b.unit), aluna: b.clientName, clientId: c?.id || null };
+    const base = { origem: `reserva:${b.id}`, data: pagoEm, unidade: unidade(b.unit), aluna: b.clientName, clientId: c?.id || null };
     if (ehPagamentoDeMatricula(b.paymentMethod)) {
       const taxa = Number(b.taxaMatricula) || 0;
       if (c?.matriculaStatus === "devolvida") devolvidas++;
@@ -5532,14 +5543,15 @@ app.get("/api/relatorios/vendas", wrap(async (req, res) => {
      avulsa paga em dinheiro e a 1ª mensalidade com baixa manual no mesmo dia
      (fez a aula e fechou o plano) são dois pagamentos, e a mensalidade sumia. */
   const centavos = (v) => Math.round((Number(v) || 0) * 100);
-  const reservaNoDia = new Set(vendas.flatMap(({ b }) => {
-    const k = `${b.clientName}|${b.paymentDate || b.date}`;
+  const reservaNoDia = new Set(vendas.flatMap(({ b, c }) => {
+    if (!c) return [];
+    const k = `${c.id}|${b.paymentDate || b.date}`;
     return [`${k}|${centavos(b.value)}`, `${k}|${centavos(mensalidadeDaReserva(b))}`];
   }));
   const nasceuDeReserva = (i) => {
     if (i.txid) return txidsDeReserva.has(i.txid);
     const c = porId.get(i.clientId);
-    return !!c && reservaNoDia.has(`${c.name}|${dia(i.paidAt)}|${i.amountCents}`);
+    return !!c && reservaNoDia.has(`${c.id}|${dia(i.paidAt)}|${i.amountCents}`);
   };
 
   /* Matrícula sem reserva de matrícula — pelo painel/portal (matriculaPainelAt)
@@ -5565,7 +5577,7 @@ app.get("/api/relatorios/vendas", wrap(async (req, res) => {
     if (!noPeriodo(pagoEm)) continue;
     const c = porId.get(i.clientId);
     if (nasceuDeReserva(i)) continue;
-    const base = { data: pagoEm, unidade: unidade(c?.unit), aluna: c?.name || `aluno #${i.clientId}`, clientId: i.clientId, valor: i.amountCents / 100 };
+    const base = { origem: `mensalidade:${i.id}`, data: pagoEm, unidade: unidade(c?.unit), aluna: c?.name || `aluno #${i.clientId}`, clientId: i.clientId, valor: (i.recebidoCents ?? i.amountCents) / 100 };
     itens.push(matriculaDoPainel.get(i.clientId) === i.id
       ? { ...base, tipo: "matricula", detalhe: plano(c) }
       : { ...base, tipo: "mensalidade", detalhe: `${i.competencia}${i.baixaManual ? " · baixa manual" : ""}` });
@@ -5575,14 +5587,40 @@ app.get("/api/relatorios/vendas", wrap(async (req, res) => {
     if (!noPeriodo(p.paidAt)) continue;
     const c = porId.get(p.clientId);
     itens.push({
-      tipo: "extra", data: p.paidAt, unidade: unidade(c?.unit), aluna: c?.name || `aluno #${p.clientId}`,
+      origem: `extra:${p.id}`, tipo: "extra", data: p.paidAt, unidade: unidade(c?.unit), aluna: c?.name || `aluno #${p.clientId}`,
       clientId: p.clientId, valor: p.amountCents / 100, detalhe: p.status === "usado" ? "aula já marcada" : "a marcar",
     });
   }
 
   itens.sort((a, b) => b.data.localeCompare(a.data) || a.aluna.localeCompare(b.aluna));
-  res.json({ de, ate, itens, devolvidas });
+  return { de, ate, itens, devolvidas };
+}
+
+app.get("/api/relatorios/vendas", wrap(async (req, res) => {
+  const ehDia = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s);
+  const de = String(req.query.de || ""), ate = String(req.query.ate || "");
+  if (!ehDia(de) || !ehDia(ate) || de > ate) return res.status(400).json({ error: "Período inválido." });
+  const vendas = await carregarVendas(de, ate);
+  res.json({ ...vendas, itens: vendas.itens.map(({ origem, ...item }) => item) });
 }));
+
+app.use(criarGestaoFinanceira({ prisma, carregarVendas }));
+app.use(criarAulasMinistradas({ prisma, feriadoNoDia }));
+app.use(criarBeneficios({ prisma }));
+app.use(criarFotosPerfil({ prisma }));
+app.use(criarRecibos({ prisma }));
+app.use(criarAprendizado({ prisma, feriadoNoDia }));
+app.use(criarAcompanhamento({ prisma }));
+app.use(criarChaves({ prisma, access, portalAuth }));
+app.get("/api/admin/relatorio-mensal", relatorioMensal({ prisma, carregarVendas }));
+const push = criarPush({ prisma, feriadoNoDia });
+app.use(push.router);
+const ofertasVaga = criarOfertasDeVaga({ prisma, feriadoNoDia });
+const avisarApps = async () => {
+  await ofertasVaga.rodada();
+  await push.rodada();
+};
+setInterval(avisarApps, 5 * 60_000).unref();
 
 /* ============================================================
    Relatório Geral: Alunos Ativos, Ex-Alunos e Leads (Todas as Etapas)
@@ -6617,7 +6655,6 @@ app.get("/api/portal/:key", wrap(async (req, res) => {
     prisma.invoice.findMany({
       where: { clientId: client.id, status: { not: "cancelado" } },
       orderBy: { competencia: "desc" },
-      take: 12,
     }),
     tipo === "escala" ? cobrancaDaEscala(client, t, prisma, 2) : null,
   ]);
@@ -6633,10 +6670,12 @@ app.get("/api/portal/:key", wrap(async (req, res) => {
   const ciclosEscala = cobrancaEscala ? resumoCiclosEscala(client, t, cobrancaEscala, bookings) : [];
   const extra = (await passeExtraDisponivel(client.id)) || (await passeExtraPendente(client.id));
   const presentes = await presentesDisponiveis(client.id, t);
+  const ofertas = await ofertasVaga.ofertasDaAluna(client.id, available.filter(slot => !bookings.some(b => b.slotId === slot.id && b.status !== "cancelada")));
   res.json({
     client: safeClient(client),
     bookings,
     available,
+    ofertas,
     makeup,
     // com a conta do atraso: a aluna vê de onde vem o valor antes de pagar
     invoices: invoices.map(comEncargos),

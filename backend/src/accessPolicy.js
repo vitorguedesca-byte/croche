@@ -14,7 +14,7 @@ export const MODULES = [
 export const FULL_ACCESS = Object.fromEntries(MODULES.map(m => [m.key, 2]));
 export const BUILTIN_PROFILES = [
   { id: "admin", name: "Admin", description: "Acesso total a todas as ações, usuários e perfis.", permissions: FULL_ACCESS, locked: true },
-  { id: "instrutora", name: "Instrutora", description: "Somente consulta à agenda.", permissions: { agenda: 1 }, locked: true },
+  { id: "instrutora", name: "Instrutora", description: "Agenda, chamada, observações e recebimentos individuais.", permissions: { agenda: 1 }, locked: true },
 ];
 export function validatePermissions(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Informe as permissões do perfil.");
@@ -47,6 +47,9 @@ export function podeAutorizarExcecaoReposicao(user) {
 export function requirement(method, path) {
   const level = ["GET", "HEAD"].includes(method) ? 1 : 2;
   if (/^\/api\/admin\/(me|logout)$/.test(path) || path === "/api/state") return [];
+  if (/^\/api\/push(?:\/status)?$/.test(path)) return [];
+  if (/^\/api\/admin\/perfil\/(foto|avisos|chaves)(\/|$)/.test(path)) return [];
+  if (/^\/api\/gestao-financeira(\/|$)/.test(path)) return [["financeiro", level]];
   if (path.startsWith("/api/admin/") || path.startsWith("/api/undo")) return [["admin", 2]];
   if (path === "/api/data-audit" || /^\/api\/clients\/\d+\/audit$/.test(path)) return method === "GET" ? [["financeiro", 1]] : [["admin", 2]];
   if (/^\/api\/(invoices|mensalidades|pix-alertas|sicredi)(\/|$)/.test(path) || /^\/api\/bookings\/\d+\/(pay|invoice)$/.test(path) || /^\/api\/clients\/\d+\/(invoice|mensalidade-valor|matricula\/refund)$/.test(path)) return [["financeiro", level]];
@@ -63,6 +66,16 @@ export function requirement(method, path) {
 }
 export function allowed(user, method, path) {
   if (user.role === "admin" && user.active !== false) return true;
+  if (path === "/api/aulas-ministradas/rendimentos" && method === "GET" ||
+      /^\/api\/agenda\/alunas\/\d+\/(chamada|evolucao(?:\/\d+)?)$/.test(path)) {
+    return user.role === "instrutora" && user.active !== false;
+  }
+  if (method === "GET" && /^\/api\/aulas-ministradas\/pagamentos\/\d+\/comprovante$/.test(path)) {
+    return user.role === "instrutora" && user.active !== false;
+  }
+  if ((path === "/api/aulas-ministradas" && method === "GET") || (path === "/api/aulas-ministradas/revisoes" && method === "POST")) {
+    return user.role === "instrutora" && user.active !== false;
+  }
   if (path.startsWith("/api/relatorios/alunos-leads")) {
     return can(user, "relatorios") || can(user, "alunos") || can(user, "funil");
   }

@@ -166,5 +166,10 @@ export function createPortalAuth({ prisma, clientByCpf, canEnter, safeClient, no
       next(e);
     }
   };
-  return { router, requireSession };
+  function entrarComChave(client) {
+    eligible(client);
+    evento(client.id, { titulo: "Entrou no portal com chave de acesso" });
+    return issue(client);
+  }
+  return { router, requireSession, entrarComChave };
 }

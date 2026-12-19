@@ -9,7 +9,10 @@ const context = new AsyncLocalStorage();
 // códigos Pix, dados de contato, observações livres ou corpos de requisição.
 export const AUDIT_FIELDS = {
   client: ["id", "name", "unit", "plan", "status", "weeklyFreq", "mensalistaTipo", "monthlyValue", "billingDay", "weeklyFreqAnterior", "weeklyFreqDesde", "matriculaStatus", "matriculaAt", "matriculaRefundAt", "matriculaPainelAt"],
-  invoice: ["id", "clientId", "competencia", "amountCents", "dueDate", "status", "paidAt", "baixaManual", "semPix"],
+  invoice: ["id", "clientId", "competencia", "amountCents", "recebidoCents", "dueDate", "status", "paidAt", "baixaManual", "semPix"],
+  contaFinanceira: ["id", "aberturaEm", "saldoInicial"],
+  lancamentoFinanceiro: ["id", "tipo", "centavos", "liquidado", "vencimento", "competencia", "cancelado", "parcela", "parcelas"],
+  movimentoFinanceiro: ["id", "contaId", "lancamentoId", "centavos", "dia", "forma", "estornadoEm"],
   monthlyPrice: ["id", "clientId", "competencia", "amountCents", "origem"],
   settings: ["id", "mensalidadeValor", "vencimentoDia", "valorPlano1x", "valorPlano2x", "valorPlano3x", "valorPlano4x", "taxaMatricula", "geracaoAuto", "cobrarEncargos", "pixExpira", "travaAtraso"],
 };
@@ -52,7 +55,9 @@ async function record(db, model, before, after, who) {
   for (const key of AUDIT_FIELDS[model]) {
     if (key === "id") continue;
     const oldValue = before?.[key] ?? null, newValue = after?.[key] ?? null;
-    if (oldValue !== newValue) changes[key] = { before: oldValue, after: newValue };
+    const anterior = oldValue instanceof Date ? oldValue.toISOString() : oldValue;
+    const proximo = newValue instanceof Date ? newValue.toISOString() : newValue;
+    if (anterior !== proximo) changes[key] = { before: anterior, after: proximo };
   }
   if (before && after && !Object.keys(changes).length) return;
   // Revalida na transação, com os valores efetivos. Outro usuário pode ter

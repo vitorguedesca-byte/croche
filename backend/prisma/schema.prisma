@@ -8,6 +8,7 @@ datasource db {
 }
 
 model Client {
+  registrosCroche RegistroCroche[]
   id        Int      @id @default(autoincrement())
   name      String
   phone     String?
@@ -77,6 +78,7 @@ model Client {
   precos    MonthlyPrice[]
   madrinha  Madrinha?
   madrinhaEnvios MadrinhaEnvio[]
+  fotoPerfil FotoPerfilAluna?
 
   @@index([cpf, unit])
 }
@@ -243,6 +245,7 @@ model Invoice {
      mensalidade já paga" — o segundo vira PixAlerta. Não confundir com `txid`,
      que é a via mais recente emitida (e marca até onde as reemissões foram). */
   pagoPorTxid   String?  @db.VarChar(40)
+  recebidoCents Int?     // Valor efetivo confirmado pelo banco, inclusive encargos.
   /* O que esta mensalidade é, quando não é "a mensalidade do mês" comum —
      ex.: "Pacote VERAO: dezembro/2026 grátis + janeiro, fevereiro e março/2027
      pagos juntos" ou "Coberta pelo pacote". null = mensalidade comum. */
@@ -363,8 +366,11 @@ model Waitlist {
   name      String
   phone     String?
   createdAt DateTime @default(now())
+  ofertaClientId Int?
+  ofertaAte DateTime?
 
   @@index([slotId])
+  @@index([ofertaClientId, ofertaAte])
 }
 
 model Testimonial {
@@ -446,6 +452,271 @@ model AdminUser {
   sessionVersion Int @default(0)
   lastLoginAt DateTime?
   createdAt DateTime @default(now())
+  fotoPerfil FotoPerfilEquipe?
+}
+
+model FotoPerfilAluna {
+  clientId Int    @id
+  client   Client @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  dados    Bytes  @db.MediumBlob
+  mime     String @db.VarChar(30)
+}
+
+model FotoPerfilEquipe {
+  adminId Int       @id
+  admin   AdminUser @relation(fields: [adminId], references: [id], onDelete: Cascade)
+  dados   Bytes     @db.MediumBlob
+  mime    String    @db.VarChar(30)
+}
+
+
+model ChaveAcesso {
+  id          Int      @id @default(autoincrement())
+  titular     String   @db.VarChar(45)
+  referencia  String   @unique @db.Char(64)
+  credencial  String   @db.Text
+  publica     Bytes
+  contador    BigInt
+  versao      String   @db.Char(64)
+  criadaEm    DateTime @default(now())
+  usadaEm     DateTime?
+
+  @@index([titular])
+}
+
+model AvisoApp {
+  id        Int       @id @default(autoincrement())
+  titular   String    @db.VarChar(45)
+  evento    String    @db.VarChar(100)
+  mensagem  String    @db.VarChar(500)
+  criadoEm  DateTime  @default(now())
+  lidoEm    DateTime?
+
+  @@unique([titular, evento])
+  @@index([titular, criadoEm])
+}
+
+model PushDevice {
+  id             Int      @id @default(autoincrement())
+  endpointHash   String   @unique @db.Char(64)
+  endpoint       String   @db.VarChar(2048)
+  publicKey      String   @db.VarChar(90)
+  auth           String   @db.VarChar(24)
+  clientId       Int?
+  adminId        Int?
+  sessionVersion Int?
+  createdAt      DateTime @default(now())
+  deliveries     PushDelivery[]
+
+  @@index([clientId])
+  @@index([adminId])
+}
+
+model PushDelivery {
+  id        Int        @id @default(autoincrement())
+  deviceId  Int
+  device    PushDevice @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  event     String     @db.VarChar(120)
+  createdAt DateTime   @default(now())
+
+  @@unique([deviceId, event])
+  @@index([createdAt])
+}
+
+model ContaFinanceira {
+  id             Int      @id @default(autoincrement())
+  nome           String   @unique @db.VarChar(80)
+  aberturaEm     String   @db.Char(10)
+  saldoInicial   Int      @default(0)
+  extratoIdentificador String? @unique @db.Char(64)
+  criadoEm       DateTime @default(now())
+  movimentos     MovimentoFinanceiro[]
+  extrato        LinhaExtrato[]
+}
+
+model RegistroCroche {
+  id           Int       @id @default(autoincrement())
+  clientId     Int
+  client       Client    @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  autorId      Int?      // nulo quando a própria aluna fez o registro
+  autor        String    @db.VarChar(120)
+  tipo         String    @db.VarChar(12)
+  titulo       String    @db.VarChar(100)
+  detalhe      String    @db.VarChar(600)
+  dia          String    @db.Char(10)
+  criadoEm     DateTime  @default(now())
+  atualizadoEm DateTime  @updatedAt
+
+  @@index([clientId, tipo, dia])
+}
+
+model LancamentoFinanceiro {
+  id          Int      @id @default(autoincrement())
+  tipo        String   @db.VarChar(8)
+  descricao   String   @db.VarChar(180)
+  contato     String   @db.VarChar(120)
+  categoria   String   @db.VarChar(70)
+  unidade     String   @db.VarChar(100)
+  competencia String   @db.Char(7)
+  vencimento  String   @db.Char(10)
+  centavos    Int
+  liquidado   Int      @default(0)
+  cancelado   Boolean  @default(false)
+  versao      Int      @default(0)
+  chaveFechamento String? @unique @db.VarChar(30)
+  serie           String? @db.Char(36)
+  parcela         Int?
+  parcelas        Int?
+
+  @@unique([serie, parcela])
+  criadoPor   String   @db.VarChar(60)
+  criadoEm    DateTime @default(now())
+  movimentos  MovimentoFinanceiro[]
+  aulas       AulaMinistrada[]
+
+  @@index([vencimento, cancelado])
+}
+
+model MovimentoFinanceiro {
+  id           Int                   @id @default(autoincrement())
+  lancamentoId Int?
+  lancamento   LancamentoFinanceiro? @relation(fields: [lancamentoId], references: [id], onDelete: Restrict)
+  contaId      Int
+  conta        ContaFinanceira       @relation(fields: [contaId], references: [id], onDelete: Restrict)
+  centavos     Int
+  dia          String                @db.Char(10)
+  forma        String                @db.VarChar(40)
+  origem       String?               @unique @db.VarChar(60)
+  origemImportada Boolean            @default(false)
+  referencia   String?               @db.VarChar(60)
+  criadoPor    String                @db.VarChar(60)
+  criadoEm     DateTime              @default(now())
+  estornadoEm  DateTime?
+  estornadoPor String?               @db.VarChar(60)
+  motivoEstorno String?              @db.VarChar(250)
+  extrato      LinhaExtrato?
+  comprovante  ComprovanteFinanceiro?
+
+  @@index([contaId, dia])
+}
+
+model ComprovanteFinanceiro {
+  movimentoId Int                  @id
+  movimento   MovimentoFinanceiro @relation(fields: [movimentoId], references: [id], onDelete: Cascade)
+  mime        String               @db.VarChar(30)
+  arquivo     Bytes                @db.LongBlob
+  enviadoPor  String               @db.VarChar(60)
+  enviadoEm   DateTime             @default(now())
+}
+
+model LinhaExtrato {
+  id          Int                  @id @default(autoincrement())
+  contaId     Int
+  conta       ContaFinanceira      @relation(fields: [contaId], references: [id], onDelete: Restrict)
+  chave       String               @db.Char(64)
+  dia         String               @db.Char(10)
+  centavos    Int
+  descricao   String               @db.VarChar(250)
+  movimentoId Int?                 @unique
+  movimento   MovimentoFinanceiro? @relation(fields: [movimentoId], references: [id], onDelete: Restrict)
+  importadoPor String              @db.VarChar(60)
+  importadoEm DateTime             @default(now())
+  conciliadoPor String?            @db.VarChar(60)
+  conciliadoEm DateTime?
+
+  @@unique([contaId, chave])
+  @@index([contaId, dia])
+}
+
+model AulaMinistrada {
+  id            Int                   @id @default(autoincrement())
+  slotId        Int
+  instrutoraId  Int
+  instrutora    String                @db.VarChar(120)
+  dia           String                @db.Char(10)
+  hora          String                @db.Char(5)
+  unidade       String                @db.VarChar(100)
+  centavos      Int
+  anotacao      String                @default("") @db.VarChar(250)
+  registradoPor String                @db.VarChar(60)
+  registradoEm  DateTime              @default(now())
+  lancamentoId  Int?
+  lancamento    LancamentoFinanceiro? @relation(fields: [lancamentoId], references: [id], onDelete: Restrict)
+
+  @@unique([slotId, instrutoraId])
+  @@index([instrutoraId, dia])
+  @@index([dia])
+}
+
+model RevisaoRecebimentoInstrutora {
+  id           Int       @id @default(autoincrement())
+  instrutoraId Int
+  instrutora   String    @db.VarChar(120)
+  competencia  String    @db.Char(7)
+  pedido       String    @db.VarChar(500)
+  resposta     String?   @db.VarChar(500)
+  chaveAberta  String?   @unique @db.VarChar(30)
+  criadoEm     DateTime  @default(now())
+  concluidaEm  DateTime?
+
+  @@index([instrutoraId, competencia])
+  @@index([competencia, concluidaEm])
+}
+
+model MetaMensal {
+  mes          String @id @db.Char(7)
+  faturamento  Int
+  despesas     Int?
+  atualizadoEm DateTime @updatedAt
+}
+
+model SatisfacaoAluna {
+  id          Int @id @default(autoincrement())
+  clientId    Int
+  mes         String @db.Char(7)
+  unidade     String
+  nota        Int
+  comentario  String @db.VarChar(500)
+  atualizadoEm DateTime @updatedAt
+
+  @@unique([clientId, mes])
+  @@index([mes, atualizadoEm])
+}
+
+model UsoBeneficio {
+  id         Int @id @default(autoincrement())
+  clientId   Int
+  parceiroId Int
+  unidade    String
+  parceiro   String @db.VarChar(90)
+  beneficio  String @db.VarChar(250)
+  regras     String @db.VarChar(500)
+  consulta   String @unique @db.Char(64)
+  criadoEm   DateTime @default(now())
+
+  @@index([clientId, criadoEm])
+  @@index([criadoEm])
+}
+
+model ClubeBeneficios {
+  id        Int      @id
+  ativo     Boolean  @default(false)
+  titulo    String   @default("Cartão de benefícios") @db.VarChar(90)
+  mime      String?  @db.VarChar(30)
+  arte      Bytes?   @db.LongBlob
+}
+
+model ParceiroBeneficio {
+  id           Int      @id @default(autoincrement())
+  ativo        Boolean  @default(true)
+  nome         String   @db.VarChar(90)
+  beneficio    String   @db.VarChar(250)
+  regras       String   @db.VarChar(500)
+  instagram    String   @db.VarChar(120)
+  site         String   @db.VarChar(250)
+  whatsapp     String   @db.VarChar(15)
+  logo         Bytes?   @db.MediumBlob
+  logoMime     String?  @db.VarChar(30)
 }
 
 model AccessProfile {

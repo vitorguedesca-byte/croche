@@ -218,5 +218,5 @@ export function createAccessControl({ prisma, isPublicApi, now = Date.now }) {
     res.json({ ok: true });
   }));
   router.get("/api/admin/access-audit", route(async (_req, res) => res.json(await prisma.accessAudit.findMany({ orderBy: { id: "desc" }, take: 100 }))));
-  return { middleware: authenticate, router, safeUser };
+  return { middleware: authenticate, router, safeUser, issue };
 }

@@ -42,11 +42,13 @@ export function resolveBookingClient(booking, candidates) {
   return matches.length === 1 ? matches[0] : null;
 }
 
-export async function clientForPanelBooking(prisma, booking) {
+export async function clientForPanelBooking(prisma, booking, { exigirTelefone = false } = {}) {
   if (!booking) return null;
   if (booking.clientId != null) return prisma.client.findUnique({ where: { id: booking.clientId } });
   const candidates = await prisma.client.findMany({ where: { name: booking.clientName } });
-  return resolveBookingClient(booking, candidates);
+  const client = resolveBookingClient(booking, candidates);
+  if (exigirTelefone && (!phoneKey(booking.phone) || phoneKey(client?.phone) !== phoneKey(booking.phone))) return null;
+  return client;
 }
 
 export function bookingWhere(client) {
