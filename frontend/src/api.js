@@ -58,7 +58,8 @@ export function canAccess(module, level = 1) {
 }
 
 async function req(method, url, body, { raw = false, signal } = {}) {
-  const headers = { "Content-Type": "application/json" };
+  const upload = body instanceof FormData;
+  const headers = upload ? {} : { "Content-Type": "application/json" };
   const portalRequest = url.startsWith("/api/portal/");
   const studentRequest = portalRequest || url.startsWith("/api/auth/");
   const sentPortalToken = PORTAL_TOKEN;
@@ -71,7 +72,7 @@ async function req(method, url, body, { raw = false, signal } = {}) {
     // novo do servidor, nunca uma resposta guardada pelo navegador
     cache: "no-store",
     signal,
-    body: body ? JSON.stringify(body) : undefined,
+    body: upload ? body : body ? JSON.stringify(body) : undefined,
   });
   if (!res.ok) {
     let msg = "Erro na requisição";
@@ -118,6 +119,8 @@ async function portalLogin(path, body) {
 }
 
 export const api = {
+  pwa: { push: (method, url, data) => req(method, url, data) },
+  operacao: (method, url, data, options) => req(method, url, data, options),
   getState: () => req("GET", "/api/state"),
   getDataAudit: (clientId, before, filters = {}) => {
     const query = new URLSearchParams();
@@ -361,6 +364,7 @@ export const api = {
   },
 
   auth: {
+    entrarComChave: dados => portalLogin("/api/auth/chaves/aluna/entrar", dados),
     check:  (cpf, unit) => req("POST", "/api/auth/check", { cpf, unit }),
     setPin: (cpf, pin, unit) => portalLogin("/api/auth/set-pin", { cpf, pin, unit }),
     login:  (cpf, pin, unit) => portalLogin("/api/auth/login", { cpf, pin, unit }),

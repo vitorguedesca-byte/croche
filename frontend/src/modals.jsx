@@ -6,7 +6,8 @@ import Agendamentos from "./Agendamentos.jsx";
 import { DataAudit } from "./DataAudit.jsx";
 import { HistoricoAluna } from "./HistoricoAluna.jsx";
 import { useStore } from "./store.jsx";
-import { api, canAccess } from "./api.js";
+import { api, canAccess, isInstrutora } from "./api.js";
+import { AlunaNaAgenda } from "./PerfilAlunaNaAgenda.jsx";
 import { toast, confirmModal, promptModal } from "./toast.jsx";
 import {
   UNITS, PROFS, TAG_OPTIONS, VALOR_PADRAO, CAPACITY_PADRAO, STATUS, BOOKING_KINDS,
@@ -295,7 +296,7 @@ export function TurmaLegend() {
    botão — a chamada continua sendo feita por quem tem acesso de gestão. */
 export function TurmaView({ slotId }) {
   const { data } = useStore();
-  const { close } = useModal();
+  const { close, open } = useModal();
   const slot = slotById(data, slotId);
   if (!slot) return <Modal title="Turma"><p>Horário não encontrado.</p></Modal>;
   const cap = slotCapacity(slot);
@@ -324,10 +325,10 @@ export function TurmaView({ slotId }) {
             return (
               <div key={b.id} className={`tv-al ${b.status === "cancelada" ? "canc" : ""}`}
                 style={k ? { "--kc": k.color } : undefined}>
-                <span className="tv-nm">
+                {isInstrutora() ? <AlunaNaAgenda reserva={b} duracao={data.meta.duracaoAulaMin} mostrarPresenca={false} marcas={marcas} onVoltar={() => open(<TurmaView slotId={slotId} />)} /> : <span className="tv-nm">
                   {marcas.map((m) => <span key={m.k} className="tv-marca" title={m.label}>{m.ic}</span>)}
                   {b.clientName}
-                </span>
+                </span>}
                 <span className="tv-sp">
                   {k && <span className={`badge ${k.cls}`}>{k.ic} {k.label}</span>}
                   {b.attendance === "presente" && <span className="badge b-ok">✓ presente</span>}

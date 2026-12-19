@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useLayoutEffect, useRef } from "react";
 // "toast" abaixo é o aviso de erro global — apelidado porque o portal tem um
 // estado local com o mesmo nome (que antes escondia esta função e quebrava os
 // avisos de erro silenciosamente).
@@ -7,6 +7,16 @@ import { api } from "./api.js";
 import { WaIcon } from "./icons.jsx";
 import PixQR from "./PixQR.jsx";
 import Agendamentos from "./Agendamentos.jsx";
+import { Recibo } from "./Recibos.jsx";
+import { EntrarComChave } from "./Chaves.jsx";
+import { ConviteInstalacao, disconnectPush } from "./PwaControls.jsx";
+import { CartaoBeneficios } from "./Beneficios.jsx";
+import { Ano, Frequencia } from "./RotinasPortal.jsx";
+import { baixarAula } from "./calendario.js";
+import { MensalidadeInicio, PerfilAluna, ProximaAulaInicio, SECOES_ALUNAS, secaoDoEndereco } from "./PortalAlunas.jsx";
+import NavegacaoPortal from "./NavegacaoPortal.jsx";
+import { enderecoFotoAluna, useFotoPerfil } from "./FotoPerfil.jsx";
+import CabecalhoPortal from "./CabecalhoPortal.jsx";
 import { fmtDate, fmtDateLong, todayISO, addDays, waLink, money, faixaHorario, compLabel, PLANOS_MENSALISTA, valorPlanoMeta, aulasSeChocam, dowMon, PGTO_PRESENTE } from "./helpers.js";
 
 const CPF_KEY = "fqc_portal_cpf";
@@ -30,8 +40,8 @@ function statusText(b) {
   return "Agendada";
 }
 
-function PortalShell({ children }) {
-  return <div className="pt-bg"><div className="pt-container">{children}</div></div>;
+function PortalShell({ children, comAbas }) {
+  return <main className={comAbas ? "pt-bg portal-pwa portal-alunas" : "pt-bg"}><div className={comAbas ? "pt-container portal-conteudo" : "pt-container"}>{children}</div></main>;
 }
 
 function PinBoxes({ value, onChange, idp }) {
@@ -39,7 +49,7 @@ function PinBoxes({ value, onChange, idp }) {
   return (
     <div className="pt-pin">
       {digits.map((d, i) => (
-        <input key={i} id={`ptpin-${idp}-${i}`} type="tel" inputMode="numeric" maxLength={1} value={d} className="pt-pin-box"
+        <input key={i} id={`ptpin-${idp}-${i}`} type="password" inputMode="numeric" aria-label={`Dígito ${i + 1} de 4`} maxLength={1} value={d} className="pt-pin-box"
           onChange={(e) => {
             const v = e.target.value.replace(/\D/g, "").slice(0, 1);
             const next = value.split(""); next[i] = v;
@@ -62,6 +72,8 @@ export default function ClientPortal({ onBack, fromSite, kiosk, onSairKiosk }) {
   // aparelho compartilhado nunca guarda o CPF de quem usou antes
   const [input, setInput] = useState(kiosk ? "" : getStored);
   const [data, setData] = useState(null);
+  const urlFoto = phone && data && !kiosk ? enderecoFotoAluna(phone) : null;
+  const { foto, recarregarFoto } = useFotoPerfil(urlFoto);
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState("");
   // Ex-aluna (ficha inativada): o portal não abre, mas oferece a volta (backend/src/volta.js)
@@ -74,7 +86,10 @@ export default function ClientPortal({ onBack, fromSite, kiosk, onSairKiosk }) {
   const sessionEpoch = useRef(0);
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState("");
-  const [screen, setScreen] = useState("home"); // home | book | pay
+  const [screen, setScreen] = useState("home"); // home | enroll | pay
+  const [navegacao, setNavegacao] = useState(() => ({ secao: secaoDoEndereco() }));
+  const { secao } = navegacao;
+  const rolagemDaSecao = useRef(0);
   const [payBooking, setPayBooking] = useState(null);
   const [absenceFor, setAbsenceFor] = useState(null);
   const [absenceText, setAbsenceText] = useState("");
@@ -96,6 +111,27 @@ export default function ClientPortal({ onBack, fromSite, kiosk, onSairKiosk }) {
      sempre tem algo dentro (a semana pode estar vazia numa sexta à noite). */
   const [periodo, setPeriodo] = useState("mes"); // semana | mes | todas
   const marcarLiberada = (id, campos) => setLiberadasAgora((m) => ({ ...m, [id]: { status: "cancelada", ...campos } }));
+
+  useEffect(() => {
+    if (kiosk) return;
+    const sincronizar = () => {
+      setNavegacao({ secao: secaoDoEndereco(), alvoId: "aluna-titulo-secao" });
+      setScreen("home");
+      setModo("normal");
+    };
+    window.addEventListener("hashchange", sincronizar);
+    return () => window.removeEventListener("hashchange", sincronizar);
+  }, [kiosk]);
+
+  useLayoutEffect(() => {
+    if (!navegacao.alvoId) return;
+    const alvo = document.getElementById(navegacao.alvoId);
+    if (!alvo) return;
+    // Posiciona a tela antes de exibir a nova aba, ainda com o foco no destino.
+    alvo.focus({ preventScroll: true });
+    if (navegacao.alvoId === "pt-agenda") alvo.scrollIntoView({ block: "start", behavior: "instant" });
+    else window.scrollTo({ top: 0, left: 0, behavior: "instant" });
+  }, [navegacao]);
 
   const load = async (p) => {
     const epoch = sessionEpoch.current;
@@ -175,6 +211,7 @@ export default function ClientPortal({ onBack, fromSite, kiosk, onSairKiosk }) {
   };
   const disconnect = (chooseUnit = false) => {
     sessionEpoch.current++;
+    if (phone && !kiosk) disconnectPush("/portal", phone).catch(() => {});
     api.auth.logout().catch(() => {});
     if (!chooseUnit) {
       try { localStorage.removeItem(CPF_KEY); } catch {}
@@ -188,6 +225,12 @@ export default function ClientPortal({ onBack, fromSite, kiosk, onSairKiosk }) {
     setModo("normal"); setBusy(false); setToast("");
     setLoading(false);
   };
+  useEffect(() => {
+    if (!phone || kiosk) return;
+    const refresh = event => { if (event.data?.type === "fqc-refresh") refreshSilencioso(phone); };
+    navigator.serviceWorker?.addEventListener("message", refresh);
+    return () => navigator.serviceWorker?.removeEventListener("message", refresh);
+  }, [phone, kiosk]);
   useEffect(() => {
     const expired = () => { disconnect(); setErr("Sessão encerrada. Entre novamente com seu PIN."); };
     window.addEventListener("fqc-portal-expired", expired);
@@ -216,8 +259,8 @@ export default function ClientPortal({ onBack, fromSite, kiosk, onSairKiosk }) {
           {kiosk && <div className="pt-kiosk-tag">🧶 Tablet da sala</div>}
           {authStep === "phone" && (<>
             <p className="pt-sub">Digite o seu CPF para acessar as suas aulas.</p>
-            <label className="pt-label">Seu CPF</label>
-            <input className="pt-input" inputMode="numeric" placeholder="000.000.000-00" value={input}
+            <label className="pt-label" htmlFor="portal-cpf">Seu CPF</label>
+            <input id="portal-cpf" className="pt-input" inputMode="numeric" placeholder="000.000.000-00" value={input}
               onChange={(e) => { setInput(e.target.value); if (exAluna) { setExAluna(false); setErr(""); } }} onKeyDown={(e) => e.key === "Enter" && checkCpf()} />
             {/* Ex-aluna: em vez do erro, o convite para voltar. A volta é a tela de
                 matrícula em modo volta (só planos, sem taxa) — a ficha volta a ficar
@@ -293,6 +336,18 @@ export default function ClientPortal({ onBack, fromSite, kiosk, onSairKiosk }) {
             </p>
             <button className="pt-link" style={{ marginTop: ".6rem" }} onClick={() => disconnect(units.length > 1)}>{units.length > 1 ? "← Trocar unidade" : "← Voltar ao CPF"}</button>
           </>)}
+          {!kiosk && !exAluna && authStep !== "create" && <EntrarComChave aluna disabled={loading} aoEntrar={async r => {
+            const cpf = r.client.cpf || "";
+            setInput(cpf);
+            setUnits([]);
+            setSelectedUnit(r.client.unit || "");
+            if (cpf) {
+              try { localStorage.setItem(CPF_KEY, cpf); } catch {}
+              const lista = await api.auth.check(cpf).catch(() => null);
+              setUnits(lista?.units || []);
+            }
+            await load(portalKey(r.client));
+          }} />}
           {!kiosk && <a className="pt-link" href="/landing.html" style={{ display: "block", marginTop: "1.2rem" }}>← Voltar ao site</a>}
         </div>
       </PortalShell>
@@ -410,7 +465,7 @@ export default function ClientPortal({ onBack, fromSite, kiosk, onSairKiosk }) {
       await load(phone);
     } catch (e) { toastErro(e.message, "error"); } finally { setBusy(false); }
   };
-  const doBook = async (slot) => {
+  const doBook = async (slot, modoEscolhido = modo) => {
     const quando = `${slot.unit}\n${fmtDateLong(slot.date)} às ${slot.time}`;
     const cfg = {
       repor: { title: "Confirmar reposição", message: `Usar 1 crédito de reposição nesta aula?\n\n${quando}`, confirmLabel: "Usar crédito", okMsg: "Reposição marcada! Te espero lá. 💚" },
@@ -430,9 +485,9 @@ export default function ClientPortal({ onBack, fromSite, kiosk, onSairKiosk }) {
           ? "Aula marcada! Esta marcação vale somente para a data escolhida. 💚"
           : "Aula marcada! Toque em “Pagar reserva” para confirmar. 💚",
       },
-    }[modo];
+    }[modoEscolhido];
     if (!(await confirmModal({ title: cfg.title, message: cfg.message, confirmLabel: cfg.confirmLabel }))) return;
-    const agendar = (reservaAnteriorId) => api.portal.book(phone, slot.id, data.client && data.client.name, modo, reservaAnteriorId);
+    const agendar = (reservaAnteriorId) => api.portal.book(phone, slot.id, data.client && data.client.name, modoEscolhido, reservaAnteriorId);
     setBusy(true);
     try {
       try {
@@ -452,193 +507,266 @@ export default function ClientPortal({ onBack, fromSite, kiosk, onSairKiosk }) {
       setModo("normal"); setScreen("home"); await load(phone);
     } catch (e) { toastErro(e.message, "error"); } finally { setBusy(false); }
   };
-  // Leva a aluna até o calendário (que agora é onde se marca a aula)
-  const irParaAgenda = () => {
+  const trocarSecao = (destino, modoNovo = "normal", alvoId) => {
+    if (secao === destino && screen === "home" && modo === modoNovo && !alvoId) return;
+    if (!kiosk && secao !== destino) window.history.pushState(null, "", "#" + destino);
+    setNavegacao({ secao: kiosk ? secao : destino, alvoId: alvoId || "aluna-titulo-secao" });
     setScreen("home");
-    setTimeout(() => document.getElementById("pt-agenda")?.scrollIntoView({ behavior: "smooth", block: "start" }), 60);
+    setModo(modoNovo);
   };
-  const openPay = (b) => { setPayBooking(b); setScreen("pay"); };
+  const irParaAgenda = (modoNovo = "normal") => trocarSecao("agenda", modoNovo, "pt-agenda");
+  const abrirFluxo = (destino) => {
+    rolagemDaSecao.current = window.scrollY;
+    setScreen(destino);
+    requestAnimationFrame(() => window.scrollTo(0, 0));
+  };
+  const fecharFluxo = () => {
+    setScreen("home");
+    requestAnimationFrame(() => window.scrollTo(0, rolagemDaSecao.current));
+  };
+  const concluirFluxo = async () => { fecharFluxo(); await load(phone); };
+  const openPay = (b) => { setPayBooking(b); abrirFluxo("pay"); };
+  const suporteHref = waLink(WA_ESCOLA, `Olá! Sou ${cliente.name || ""} e gostaria de falar sobre as minhas aulas. 💚`);
+  const proximaAula = prox[0];
+  const faturaEmAberto = (data.invoices || []).filter(i => i.status === "pendente")
+    .sort((a, b) => a.competencia.localeCompare(b.competencia))[0];
 
-  return (
-    <PortalShell>
-      {toast && <div className="pt-toast">{toast}</div>}
-      <div className="pt-head">
-        <div>
-          <div className="pt-hello">Olá, <b>{nome}</b>! 👋</div>
-          <div className="pt-sub2">Bem-vinda(o) ao seu portal de aulas.</div>
-          {data.client && data.client.unit && <div className="pt-unit">📍 Sua unidade: <b>{data.client.unit}</b></div>}
-        </div>
-        <div className="pt-head-links">
-          <button className="pt-link" onClick={() => load(phone)}>Atualizar</button>
-          {units.length > 1 && <button className="pt-link" onClick={() => disconnect(true)}>Trocar unidade</button>}
-          {kiosk
-            ? <button className="pt-btn-terminei" onClick={() => disconnect()}>✓ Terminei</button>
-            : <button className="pt-link" onClick={() => disconnect()}>Sair</button>}
-        </div>
+  const ofertasVaga = podeMarcarAulaNormal && (data.ofertas || []).filter(oferta => Date.parse(oferta.expiraEm) > Date.now()).map(({ id, expiraEm, slot }) => (
+      <section className="op-panel op-beneficio" key={id}>
+        <h2>Vaga da lista de espera</h2>
+        <p>{fmtDateLong(slot.date)} às {slot.time} · {slot.unit}</p>
+        <p>Confirme até {new Date(expiraEm).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" })}, enquanto houver vaga.</p>
+        <div><button className="btn" disabled={busy} onClick={() => doBook(slot, "normal")}>Marcar essa aula</button></div>
+      </section>
+  ));
+
+  const painelAgendamentos = (
+    <section className="agendamentos-panel" aria-label="Meus agendamentos">
+      <h2>Meus agendamentos</h2>
+      <Agendamentos bookings={bookings} duracao={meta.duracaoAulaMin} />
+    </section>
+  );
+
+  const plano = podeConverter && <ContinuarCard cliente={cliente} meta={meta} montarGrade={precisaMontarGrade} onContinuar={() => abrirFluxo("enroll")} />;
+
+  const mensalidade = (
+    <MensalidadeCard
+      invoices={data.invoices}
+      cliente={cliente}
+      meta={meta}
+      phone={phone}
+      flash={flash}
+      kiosk={kiosk}
+      onPago={refreshSilencioso}
+    />
+  );
+
+  const creditosAgenda = (<>
+    {/* Presente da escola: vem antes de tudo que custa alguma coisa */}
+    {data.presentes && cliente.status !== "cancelado" && (
+      <PresenteCard presentes={data.presentes} onEscolherHorario={() => irParaAgenda("presente")} />
+    )}
+
+    <RepoCard makeup={data.makeup} onRepor={() => irParaAgenda("repor")} />
+
+    {/* Mensalista compra aula extra aqui. Quem ganhou aula de presente numa
+        campanha também vê o cartão, mesmo sem ser mensalista. */}
+    {(cliente.plan === "mensalista" || data.extra?.status === "pago") && cliente.status !== "cancelado" && (
+      <AulaExtraCard
+        extra={data.extra}
+        valor={data.valorAulaExtra}
+        phone={phone}
+        flash={flash}
+        onMudou={refreshSilencioso}
+        onEscolherHorario={() => irParaAgenda("extra")}
+      />
+    )}
+  </>);
+
+  const calendario = (
+    <MiniAgenda
+      cliente={cliente}
+      bookings={ativos}
+      available={data.available}
+      unit={data.client && data.client.unit}
+      meta={meta}
+      regras={regras}
+      podeMarcarNormal={podeMarcarAulaNormal}
+      busy={busy}
+      modo={modo}
+      presenteAte={data.presentes ? data.presentes.ate : null}
+      saldo={(data.makeup && data.makeup.saldo) || 0}
+      repoAPartirDe={(data.makeup && data.makeup.reporAPartirDe) || null}
+      semSabado={!!(data.makeup && data.makeup.regras && data.makeup.regras.semSabado)}
+      onBook={doBook}
+      onSairModo={() => setModo("normal")}
+    />
+  );
+
+  const listaDeAulas = (<>
+    <h2 className="pt-h2">Minhas próximas aulas</h2>
+    {/* Só aparece quando há mais aula do que cabe no recorte mais curto —
+        senão o filtro seria um controle para não fazer nada. */}
+    {prox.length > PERIODOS[0][2] && (
+      <div className="pt-filtro">
+        {PERIODOS.map(([k, label, n]) => (
+          <button key={k} className={periodo === k ? "on" : ""} onClick={() => setPeriodo(k)}>
+            {label} <span className="pt-filtro-n">{n}</span>
+          </button>
+        ))}
       </div>
+    )}
+    {proxFiltradas.length ? proxFiltradas.map((b) => (
+      <div className="pt-aula" key={b.id}>
+        <div className="pt-when"><b>{fmtDateLong(b.date)}</b><span>{faixaHorario(b.time, meta.duracaoAulaMin)} · {b.unit}</span></div>
+        <div className={`pt-status ${b.status}`}>{statusText(b)}</div>
+        {ehPresente(b) && <div className="pt-status pt-presente">🎁 Presente</div>}
+        {/* A aula não se paga sozinha: ela já está dentro da mensalidade.
+            Só a aula de matrícula (1ª mensalidade) e a aula extra têm valor
+            próprio — o resto era o R$ 20 fantasma, fora desde 30/08/2026. */}
+        {b.status === "aguardando" && b.value > 0 && (
+          <button className="pt-pay-cta" onClick={() => openPay(b)}>💳 Pagar reserva · {money(b.value)}</button>
+        )}
+        {!kiosk && b.status === "confirmada" && !b.attendance && Date.parse(b.date + "T" + b.time.slice(0,5) + ":00-03:00") > Date.now() &&
+          <div className="rt-agendar"><button type="button" className="rt-link" onClick={() => baixarAula(b, meta.duracaoAulaMin)}>Adicionar ao calendário</button>
+            <small>Abra o arquivo .ics no calendário. Em caso de remarcação, atualize o evento.</small></div>}
+        <div className="pt-aula-actions">
+          <button className="pt-btn-out" onClick={() => abrirAbsence(b)} disabled={busy}>Não poderei ir</button>
+          <button className="pt-btn-danger" onClick={() => doCancel(b)} disabled={busy}>Cancelar</button>
+        </div>
+        {absenceFor === b.id && (
+          <div className="pt-absence">
+            <label className="pt-absence-l">Conte rapidinho o motivo (opcional):</label>
+            <textarea className="pt-absence-t" value={absenceText} onChange={(e) => setAbsenceText(e.target.value)} placeholder="Ex.: tive um imprevisto, vou ao médico…" />
+            {absencePrevia && absencePrevia.id === b.id && absencePrevia.aviso && (
+              <div className="pt-sub2" style={{ marginTop: ".4rem" }}>{absencePrevia.aviso}</div>
+            )}
+            <div className="pt-absence-actions">
+              <button className="pt-link" onClick={() => { setAbsenceFor(null); setAbsenceText(""); }}>Voltar</button>
+              <button className="pt-btn-out" onClick={() => doAbsence(b)} disabled={busy}>Enviar aviso</button>
+            </div>
+          </div>
+        )}
+      </div>
+    )) : prox.length ? (
+      /* Tem aula marcada, só não neste recorte — dizer "você não tem aulas"
+         aqui seria mentira e assustaria à toa. */
+      <div className="pt-empty">
+        Nenhuma aula {periodo === "semana" ? "no resto desta semana" : "no resto deste mês"}.<br />
+        <button className="pt-link" onClick={() => setPeriodo("todas")}>Ver todas as {prox.length} aulas marcadas</button>
+      </div>
+    ) : <div className="pt-empty">Você não tem aulas marcadas.{podeMarcarAulaNormal && <><br /><button className="pt-link" onClick={() => irParaAgenda()}>Escolher um horário no calendário</button></>}</div>}
 
+    {liberadas.length > 0 && (<>
+      <h2 className="pt-h2">Aulas que você liberou</h2>
+      {liberadas.map((b) => {
+        const avisou = !!(b.absenceReason || "").trim();
+        return (
+          <div className="pt-aula pt-liberada" key={b.id}>
+            <div className="pt-when"><b>{fmtDateLong(b.date)}</b><span>{b.time} · {b.unit}</span></div>
+            <div className={`pt-status ${avisou ? "avisou" : "cancelada"}`}>
+              {avisou ? "🔔 Você avisou que não poderá ir" : "✕ Aula cancelada por você"}
+            </div>
+            {avisou && b.absenceReason !== "Avisou que não poderá ir" && (
+              <div className="pt-lib-motivo">“{b.absenceReason}”</div>
+            )}
+            <div className="pt-lib-ok">✓ Registrado — avisamos a escola e a vaga ficou livre.</div>
+            {creditoDaLiberada(b)}
+          </div>
+        );
+      })}
+    </>)}
+
+    {passadas.length > 0 && (<>
+      <h2 className="pt-h2">Aulas anteriores</h2>
+      {passadas.slice(0, 6).map((b) => b.status === "cancelada" ? (
+        /* A cancelada fica no histórico: sumir com ela deixava só as aulas
+           de antes à vista, como "Concluída", e a aluna lia ali a aula que
+           tinha liberado (caso da Pitya, 28/10/2026). O texto não diz quem
+           cancelou — aqui também caem as que a escola desmarcou. */
+        <div className="pt-aula pt-past" key={b.id}>
+          <div className="pt-when"><b>{fmtDate(b.date)}</b><span>{b.time} · {b.unit}</span></div>
+          <div className="pt-status cancelada">✕ Aula cancelada</div>
+          {(b.absenceReason || "").trim() && b.absenceReason !== "Avisou que não poderá ir" && (
+            <div className="pt-lib-motivo">“{b.absenceReason}”</div>
+          )}
+          {creditoDaLiberada(b)}
+        </div>
+      ) : (
+        <div className="pt-aula pt-past" key={b.id}>
+          <div className="pt-when"><b>{fmtDate(b.date)}</b><span>{b.time} · {b.unit}</span></div>
+          <div className="pt-status">{b.attendance === "presente" ? "✓ Presente" : b.attendance === "falta" ? "Faltou" : "Concluída"}</div>
+        </div>
+      ))}
+    </>)}
+  </>);
+
+  const titulo = secao === "inicio" ? `Olá, ${nome}!` : SECOES_ALUNAS.find(item => item.id === secao).titulo;
+  return (
+    <PortalShell comAbas={!kiosk && screen === "home"}>
+      {toast && <div className="pt-toast" role="status">{toast}</div>}
+      {kiosk && (
+        <header className="pt-head">
+          <div>
+            <h1 className="pt-hello">Olá, {nome}!</h1>
+            <div className="pt-sub2">Bem-vinda(o) ao seu portal de aulas.</div>
+            {cliente.unit && <div className="pt-unit">📍 Sua unidade: <b>{cliente.unit}</b></div>}
+          </div>
+          <div className="pt-head-links">
+            <button className="pt-link" onClick={() => load(phone)}>Atualizar</button>
+            <button className="pt-btn-terminei" onClick={() => disconnect()}>✓ Terminei</button>
+          </div>
+        </header>
+      )}
       {screen === "enroll" ? (
         <EnrollScreen data={data} phone={phone} busy={busy} setBusy={setBusy} flash={flash} kiosk={kiosk}
-          onBack={() => setScreen("home")} onDone={async () => { setScreen("home"); await load(phone); }} />
+          onBack={fecharFluxo} onDone={concluirFluxo} />
       ) : screen === "pay" && payBooking ? (
-        <PaymentScreen booking={payBooking} phone={phone} meta={data.meta || {}} onBack={() => setScreen("home")} onPago={async () => { setScreen("home"); await load(phone); }} flash={flash} />
-      ) : (<>
-        <ProximaAulaCard booking={prox[0]} meta={meta} />
-
-        <section className="agendamentos-panel" aria-label="Meus agendamentos">
-          <h2>Meus agendamentos</h2>
-          <Agendamentos bookings={bookings} duracao={meta.duracaoAulaMin} />
-        </section>
-
+        <PaymentScreen booking={payBooking} phone={phone} meta={meta} onBack={fecharFluxo} onPago={concluirFluxo} flash={flash} />
+      ) : kiosk ? (<>
+        <ProximaAulaCard booking={proximaAula} meta={meta} />
+        {ofertasVaga}
+        {painelAgendamentos}
         <div className="pt-actions">
-          {podeMarcarAulaNormal && (
-            <button className="pt-big" onClick={() => { setModo("normal"); irParaAgenda(); }}>📅<span>Marcar nova aula</span></button>
-          )}
-          <a className="pt-big pt-big-wa" href={waLink(WA_ESCOLA, `Olá! Sou ${(data.client && data.client.name) || ""} e gostaria de falar sobre as minhas aulas. 💚`)} target="_blank" rel="noreferrer"><WaIcon size={26} /><span>Falar com a escola</span></a>
+          {podeMarcarAulaNormal && <button className="pt-big" onClick={() => irParaAgenda()}>📅<span>Marcar nova aula</span></button>}
+          <a className="pt-big pt-big-wa" href={suporteHref} target="_blank" rel="noreferrer"><WaIcon size={26} /><span>Falar com a escola</span></a>
         </div>
-
-        {podeConverter && <ContinuarCard cliente={cliente} meta={meta} montarGrade={precisaMontarGrade} onContinuar={() => setScreen("enroll")} />}
-
-        <MensalidadeCard
-          invoices={data.invoices}
-          cliente={cliente}
-          meta={meta}
-          phone={phone}
-          flash={flash}
-          kiosk={kiosk}
-          onPago={refreshSilencioso}
-        />
-
-        {/* Presente da escola: vem antes de tudo que custa alguma coisa */}
-        {data.presentes && cliente.status !== "cancelado" && (
-          <PresenteCard presentes={data.presentes} onEscolherHorario={() => { setModo("presente"); irParaAgenda(); }} />
-        )}
-
-        <RepoCard makeup={data.makeup} onRepor={() => { setModo("repor"); irParaAgenda(); }} />
-
-        {/* Mensalista compra aula extra aqui. Quem ganhou aula de presente numa
-            campanha também vê o cartão, mesmo sem ser mensalista. */}
-        {(cliente.plan === "mensalista" || data.extra?.status === "pago") && cliente.status !== "cancelado" && (
-          <AulaExtraCard
-            extra={data.extra}
-            valor={data.valorAulaExtra}
-            phone={phone}
-            flash={flash}
-            onMudou={refreshSilencioso}
-            onEscolherHorario={() => { setModo("extra"); irParaAgenda(); }}
-          />
-        )}
-
-        <MiniAgenda
-          cliente={cliente}
-          bookings={ativos}
-          available={data.available}
-          unit={data.client && data.client.unit}
-          meta={meta}
-          regras={regras}
-          podeMarcarNormal={podeMarcarAulaNormal}
-          busy={busy}
-          modo={modo}
-          presenteAte={data.presentes ? data.presentes.ate : null}
-          saldo={(data.makeup && data.makeup.saldo) || 0}
-          repoAPartirDe={(data.makeup && data.makeup.reporAPartirDe) || null}
-          semSabado={!!(data.makeup && data.makeup.regras && data.makeup.regras.semSabado)}
-          onBook={doBook}
-          onSairModo={() => setModo("normal")}
-        />
-
-        <h2 className="pt-h2">Minhas próximas aulas</h2>
-        {/* Só aparece quando há mais aula do que cabe no recorte mais curto —
-            senão o filtro seria um controle para não fazer nada. */}
-        {prox.length > PERIODOS[0][2] && (
-          <div className="pt-filtro">
-            {PERIODOS.map(([k, label, n]) => (
-              <button key={k} className={periodo === k ? "on" : ""} onClick={() => setPeriodo(k)}>
-                {label} <span className="pt-filtro-n">{n}</span>
-              </button>
-            ))}
-          </div>
-        )}
-        {proxFiltradas.length ? proxFiltradas.map((b) => (
-          <div className="pt-aula" key={b.id}>
-            <div className="pt-when"><b>{fmtDateLong(b.date)}</b><span>{faixaHorario(b.time, meta.duracaoAulaMin)} · {b.unit}</span></div>
-            <div className={`pt-status ${b.status}`}>{statusText(b)}</div>
-            {ehPresente(b) && <div className="pt-status pt-presente">🎁 Presente</div>}
-            {/* A aula não se paga sozinha: ela já está dentro da mensalidade.
-                Só a aula de matrícula (1ª mensalidade) e a aula extra têm valor
-                próprio — o resto era o R$ 20 fantasma, fora desde 30/08/2026. */}
-            {b.status === "aguardando" && b.value > 0 && (
-              <button className="pt-pay-cta" onClick={() => openPay(b)}>💳 Pagar reserva · {money(b.value)}</button>
-            )}
-            <div className="pt-aula-actions">
-              <button className="pt-btn-out" onClick={() => abrirAbsence(b)} disabled={busy}>Não poderei ir</button>
-              <button className="pt-btn-danger" onClick={() => doCancel(b)} disabled={busy}>Cancelar</button>
-            </div>
-            {absenceFor === b.id && (
-              <div className="pt-absence">
-                <label className="pt-absence-l">Conte rapidinho o motivo (opcional):</label>
-                <textarea className="pt-absence-t" value={absenceText} onChange={(e) => setAbsenceText(e.target.value)} placeholder="Ex.: tive um imprevisto, vou ao médico…" />
-                {absencePrevia && absencePrevia.id === b.id && absencePrevia.aviso && (
-                  <div className="pt-sub2" style={{ marginTop: ".4rem" }}>{absencePrevia.aviso}</div>
-                )}
-                <div className="pt-absence-actions">
-                  <button className="pt-link" onClick={() => { setAbsenceFor(null); setAbsenceText(""); }}>Voltar</button>
-                  <button className="pt-btn-out" onClick={() => doAbsence(b)} disabled={busy}>Enviar aviso</button>
-                </div>
-              </div>
-            )}
-          </div>
-        )) : prox.length ? (
-          /* Tem aula marcada, só não neste recorte — dizer "você não tem aulas"
-             aqui seria mentira e assustaria à toa. */
-          <div className="pt-empty">
-            Nenhuma aula {periodo === "semana" ? "no resto desta semana" : "no resto deste mês"}.<br />
-            <button className="pt-link" onClick={() => setPeriodo("todas")}>Ver todas as {prox.length} aulas marcadas</button>
-          </div>
-        ) : <div className="pt-empty">Você não tem aulas marcadas.<br />Toque em <b>Marcar nova aula</b> para começar. 🧶</div>}
-
-        {liberadas.length > 0 && (<>
-          <h2 className="pt-h2">Aulas que você liberou</h2>
-          {liberadas.map((b) => {
-            const avisou = !!(b.absenceReason || "").trim();
-            return (
-              <div className="pt-aula pt-liberada" key={b.id}>
-                <div className="pt-when"><b>{fmtDateLong(b.date)}</b><span>{b.time} · {b.unit}</span></div>
-                <div className={`pt-status ${avisou ? "avisou" : "cancelada"}`}>
-                  {avisou ? "🔔 Você avisou que não poderá ir" : "✕ Aula cancelada por você"}
-                </div>
-                {avisou && b.absenceReason !== "Avisou que não poderá ir" && (
-                  <div className="pt-lib-motivo">“{b.absenceReason}”</div>
-                )}
-                <div className="pt-lib-ok">✓ Registrado — avisamos a escola e a vaga ficou livre.</div>
-                {creditoDaLiberada(b)}
-              </div>
-            );
-          })}
-        </>)}
-
-        {passadas.length > 0 && (<>
-          <h2 className="pt-h2">Aulas anteriores</h2>
-          {passadas.slice(0, 6).map((b) => b.status === "cancelada" ? (
-            /* A cancelada fica no histórico: sumir com ela deixava só as aulas
-               de antes à vista, como "Concluída", e a aluna lia ali a aula que
-               tinha liberado (caso da Pitya, 28/10/2026). O texto não diz quem
-               cancelou — aqui também caem as que a escola desmarcou. */
-            <div className="pt-aula pt-past" key={b.id}>
-              <div className="pt-when"><b>{fmtDate(b.date)}</b><span>{b.time} · {b.unit}</span></div>
-              <div className="pt-status cancelada">✕ Aula cancelada</div>
-              {(b.absenceReason || "").trim() && b.absenceReason !== "Avisou que não poderá ir" && (
-                <div className="pt-lib-motivo">“{b.absenceReason}”</div>
-              )}
-              {creditoDaLiberada(b)}
-            </div>
-          ) : (
-            <div className="pt-aula pt-past" key={b.id}>
-              <div className="pt-when"><b>{fmtDate(b.date)}</b><span>{b.time} · {b.unit}</span></div>
-              <div className="pt-status">{b.attendance === "presente" ? "✓ Presente" : b.attendance === "falta" ? "Faltou" : "Concluída"}</div>
-            </div>
-          ))}
-        </>)}
+        {plano}
+        {mensalidade}
+        {creditosAgenda}
+        {calendario}
+        {listaDeAulas}
+      </>) : (<>
+        <CabecalhoPortal portalKey={phone} identidade="Portal da aluna" icone="/pwa/alunas-192.png" titulo={titulo} tituloId="aluna-titulo-secao"
+          descricao={secao === "inicio" && cliente.unit ? `Unidade ${cliente.unit}` : null}
+          nome={cliente.name} foto={foto} onPerfil={() => trocarSecao("perfil")} />
+        <div className="portal-pagina" hidden={secao !== "inicio"}>
+          {secao === "inicio" && <CartaoBeneficios portalKey={phone} titular={cliente.name} />}
+          <ConviteInstalacao scope="/portal" visivel={secao === "inicio"} />
+          <ProximaAulaInicio booking={proximaAula} duracao={meta.duracaoAulaMin} dias={proximaAula ? diasEntre(t, proximaAula.date) : null}
+            onAgenda={() => trocarSecao("agenda")} onPagar={() => openPay(proximaAula)} />
+          {ofertasVaga}
+          {faturaEmAberto && diasEntre(t, faturaEmAberto.dueDate) <= 7 && (
+            <MensalidadeInicio invoice={faturaEmAberto} atrasada={faturaEmAberto.dueDate < t} onAbrir={() => trocarSecao("mensalidade")} />
+          )}
+          {plano}
+        </div>
+        <div className="portal-pagina" hidden={secao !== "agenda"}>
+          {calendario}
+          {creditosAgenda}
+          {listaDeAulas}
+          {painelAgendamentos}
+          <Frequencia bookings={bookings} />
+        </div>
+        <div className="portal-pagina" hidden={secao !== "mensalidade"}>
+          {cliente.plan === "mensalista" || data.invoices?.length ? mensalidade : <p className="pt-empty">Você ainda não tem mensalidades registradas.</p>}
+        </div>
+        <div className="portal-pagina" hidden={secao !== "perfil"}>
+          <PerfilAluna ativo={secao === "perfil"} cliente={cliente} portalKey={phone} foto={foto} urlFoto={urlFoto} onEditarFoto={recarregarFoto}
+            suporteHref={suporteHref} onAtualizar={() => load(phone)} onSair={() => disconnect()}
+            onTrocarUnidade={units.length > 1 ? () => disconnect(true) : null} atualizando={loading} />
+        </div>
+        <NavegacaoPortal titulo="Navegação da aluna" secoes={SECOES_ALUNAS} secaoAtual={secao} onNavegar={trocarSecao} />
       </>)}
     </PortalShell>
   );
@@ -820,7 +948,7 @@ function MiniAgenda({ cliente, bookings, available, unit, meta, regras, podeMarc
   }
 
   return (
-    <div className="mini-agenda" id="pt-agenda">
+    <div className="mini-agenda" id="pt-agenda" tabIndex={-1}>
       <div className="mini-head">
         <button className="mini-nav" onClick={() => { setOff(off - 1); setDia(null); }} aria-label="Mês anterior">←</button>
         <b>Minha agenda{unit ? ` · ${unit}` : ""} — {label.charAt(0).toUpperCase() + label.slice(1)}</b>
@@ -1213,6 +1341,7 @@ function MensalidadeCard({ invoices, cliente, meta, phone, flash, kiosk, onPago 
   const [gerando, setGerando] = useState(false);
   const [verificando, setVerificando] = useState(false);
   const [erro, setErro] = useState("");
+  const [anoRecibo, setAnoRecibo] = useState("");
   const [verHistorico, setVerHistorico] = useState(false);
   // código de promoção da escola, aplicado na mensalidade
   const [codigo, setCodigo] = useState("");
@@ -1461,16 +1590,18 @@ function MensalidadeCard({ invoices, cliente, meta, phone, flash, kiosk, onPago 
 
       {pagas.length > 0 && (<>
         <button className="pt-link" style={{ marginTop: ".8rem" }} onClick={() => setVerHistorico(!verHistorico)}>
-          {verHistorico ? "Ocultar o histórico" : `Ver as ${pagas.length} mensalidade${pagas.length === 1 ? "" : "s"} já paga${pagas.length === 1 ? "" : "s"}`}
+          {verHistorico ? "Ocultar o histórico" : `Ver pagamentos e recibos (${pagas.length})`}
         </button>
         {verHistorico && (
           <div className="pt-mens-hist">
-            {pagas.map((i) => (
+            <Ano valor={anoRecibo} mudar={setAnoRecibo} rotulo="Ano de referência" anos={pagas.map(i => i.competencia.slice(0,4))} />
+            {pagas.filter(i => i.competencia.startsWith(anoRecibo)).map((i) => (
               <div className="pt-mens-linha" key={i.id}>
                 <span className="pt-no-caps">{compLabel(i.competencia)}{i.descricao && i.amountCents === 0 ? " · pacote" : ""}</span>
-                <b>{money(i.amountCents / 100)}</b>
+                <b>{money((i.recebidoCents ?? i.amountCents) / 100)}</b>
                 {/* paidAt aceita data ou timestamp completo — o corte garante 'YYYY-MM-DD' */}
                 <span className="pt-mens-ok">✓ pago{i.paidAt ? ` em ${fmtDate(String(i.paidAt).slice(0, 10))}` : ""}</span>
+                {!kiosk && <Recibo fatura={i} portalKey={phone} />}
               </div>
             ))}
           </div>

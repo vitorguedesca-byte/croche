@@ -1,3 +1,4 @@
+import { Recibo } from "./Recibos.jsx";
 import { useState, useEffect, useRef, Fragment } from "react";
 import { toast, confirmModal } from "./toast.jsx";
 import { useStore } from "./store.jsx";
@@ -122,12 +123,12 @@ function Alerts({ open }) {
 }
 
 /* ============================= DASHBOARD ============================= */
-export function Dashboard({ go }) {
+export function Dashboard({ go, atalhos }) {
   const { data } = useStore();
   const { open } = useModal();
   const t = todayISO();
   const hoje = bookingsActive(data).filter((b) => b.date === t).sort((a, b) => a.time.localeCompare(b.time));
-  const month = new Date().toISOString().slice(0, 7);
+  const month = t.slice(0, 7);
   const wk = weekStart(t), wkEnd = addDays(wk, 6);
   const aulasSemana = bookingsActive(data).filter((b) => b.date >= wk && b.date <= wkEnd).length;
   const concluidasMes = data.bookings.filter((b) => b.status === "concluida" && b.date.slice(0, 7) === month).length;
@@ -149,11 +150,13 @@ export function Dashboard({ go }) {
       <button className="btn" onClick={() => go("agenda")}>📅 Abrir agenda</button>
     </div>
 
+    {atalhos}
+
     <div className="grid stats" style={{ marginBottom: "1rem" }}>
-      <div className="card stat click" onClick={() => go("agenda")}><div className="lbl">📅 Aulas hoje</div><div className="val">{hoje.length}</div><div className="foot">{hoje.length ? `${hoje.length} agendada(s)` : "nenhuma"}</div></div>
-      <div className="card stat click" onClick={() => go("agenda")}><div className="lbl">📆 Nesta semana</div><div className="val">{aulasSemana}</div><div className="foot">{fmtDate(wk)} – {fmtDate(wkEnd)}</div></div>
-      <div className="card stat click" onClick={() => go("agenda")}><div className="lbl">🗓 Aulas agendadas</div><div className="val terra">{futuras}</div><div className="foot">de hoje em diante</div></div>
-      <div className="card stat click" onClick={() => go("marcacoes")}><div className="lbl">✅ Aulas realizadas</div><div className="val">{concluidasMes}</div><div className="foot">presenças no mês</div></div>
+      <button type="button" className="card stat click" onClick={() => go("agenda")}><span className="lbl">📅 Aulas hoje</span><span className="val">{hoje.length}</span><span className="foot">{hoje.length ? `${hoje.length} agendada(s)` : "nenhuma"}</span></button>
+      <button type="button" className="card stat click" onClick={() => go("agenda")}><span className="lbl">📆 Nesta semana</span><span className="val">{aulasSemana}</span><span className="foot">{fmtDate(wk)} – {fmtDate(wkEnd)}</span></button>
+      <button type="button" className="card stat click" onClick={() => go("agenda")}><span className="lbl">🗓 Aulas agendadas</span><span className="val terra">{futuras}</span><span className="foot">De hoje em diante</span></button>
+      <button type="button" className="card stat click" onClick={() => go("marcacoes")}><span className="lbl">✅ Aulas realizadas</span><span className="val">{concluidasMes}</span><span className="foot">Presenças no mês</span></button>
     </div>
 
     <div className="people-strip">
@@ -202,10 +205,10 @@ export function Dashboard({ go }) {
 }
 
 /* ============================= AGENDA ============================= */
-export function Agenda({ somenteLeitura = false }) {
+export function Agenda({ somenteLeitura = false, compacta = false }) {
   const { data } = useStore();
   const { open } = useModal();
-  const [view, setView] = useState("month");
+  const [view, setView] = useState(compacta ? "list" : "month");
   const [unit, setUnit] = useState("Todas");
   const [ref, setRef] = useState(todayISO());
 
@@ -223,20 +226,22 @@ export function Agenda({ somenteLeitura = false }) {
     return ref === todayISO() ? "Hoje e próximos dias" : "A partir de " + fmtDate(ref);
   };
 
-  const views = [["month", "🗓 Mês"], ["week", "📆 Semana"], ["day", "📍 Dia"], ["list", "📋 Lista"]];
+  const views = [["month", "Mês", "🗓"], ["week", "Semana", "📆"], ["day", "Dia", "📍"], ["list", "Lista", "📋"]];
   const metaUnits = data.meta.units;
   const units = ["Todas", ...metaUnits];
 
   return (
     <div className="panel">
       <div className="ag-toolbar">
-        <div className="ag-views">
-          {views.map((v) => <button key={v[0]} className={view === v[0] ? "on" : ""} onClick={() => setView(v[0])}>{v[1]}</button>)}
+        <div className="ag-views" role="group" aria-label="Visualização da agenda">
+          {views.map(([id, label, icone]) => <button key={id} type="button" className={view === id ? "on" : ""} aria-pressed={view === id} onClick={() => setView(id)}>
+            {!compacta && <span aria-hidden="true">{icone}</span>}{label}
+          </button>)}
         </div>
         <div className="ag-nav">
-          <button className="navbtn" onClick={() => nav(-1)}>←</button>
+          <button className="navbtn" aria-label="Período anterior" onClick={() => nav(-1)}>←</button>
           <span className="ag-period">{periodLabel()}</span>
-          <button className="navbtn" onClick={() => nav(1)}>→</button>
+          <button className="navbtn" aria-label="Próximo período" onClick={() => nav(1)}>→</button>
           <button className="btn ghost sm" onClick={() => setRef(todayISO())}>Hoje</button>
         </div>
       </div>
@@ -247,7 +252,7 @@ export function Agenda({ somenteLeitura = false }) {
             const sw = u === "Todas"
               ? <span className="sw" style={{ background: `linear-gradient(135deg,${unitColor(metaUnits[0])} 50%,${unitColor(metaUnits[1] || metaUnits[0])} 50%)` }} />
               : <span className="sw" style={{ background: unitColor(u) }} />;
-            return <button key={u} className={`unit-chip ${unit === u ? "on" : ""}`} style={unit === u && u !== "Todas" ? { color: unitColor(u) } : undefined} onClick={() => setUnit(u)}>{sw}{u}</button>;
+            return <button key={u} className={`unit-chip ${unit === u ? "on" : ""}`} aria-pressed={unit === u} style={unit === u && u !== "Todas" ? { color: unitColor(u) } : undefined} onClick={() => setUnit(u)}>{sw}{u}</button>;
           })}
         </div>
         <div className="ag-legend">
@@ -280,19 +285,20 @@ function MonthView({ ref0, agSlots, open, data, unit, somenteLeitura = false }) 
     const evs = slots.slice(0, 3).map((s) => {
       const uc = unitColor(s.unit), cap = slotCapacity(s), occ = slotOccupancy(data, s.id), full = occ >= cap;
       const txt = s.bloqueada ? `${hhmm(s.time)} 🔒 Fechada` : occ ? `${hhmm(s.time)} · ${occ}/${cap}` : `${hhmm(s.time)} Livre`;
-      return <div key={s.id} className={`m-ev ${occ ? "" : "free"} ${full ? "full" : ""}`} style={{ "--uc": uc, ...(occ ? { background: "var(--cream)", color: uc } : {}) }}>{txt}</div>;
+      return <span key={s.id} className={`m-ev ${occ ? "" : "free"} ${full ? "full" : ""}`} style={{ "--uc": uc, ...(occ ? { background: "var(--cream)", color: uc } : {}) }}>{txt}</span>;
     });
     const dots = slots.slice(0, 8).map((s) => <span key={s.id} className="m-dot" style={{ background: slotOccupancy(data, s.id) ? unitColor(s.unit) : "var(--line)", width: 7, height: 7, borderRadius: "50%" }} />);
-    const more = slots.length > 3 ? <div className="m-more">+{slots.length - 3} mais</div> : null;
+    const more = slots.length > 3 ? <span className="m-more">+{slots.length - 3} mais</span> : null;
     // Feriado: a escola não abre. O dia fica marcado no mês para a Inêz não
     // tentar criar turma ali — e para entender por que a replicação pulou.
     const fer = feriadoDe(data, date, unit);
     cells.push(
-      <div key={i} className={`m-cell ${out ? "out" : ""} ${date === t ? "today" : ""} ${fer ? "feriado" : ""}`} onClick={() => open(<DayModal date={date} unit={unit} somenteLeitura={somenteLeitura} />)}>
+      <button type="button" key={date} aria-label={`${fmtDateLong(date)} · ${fer || `${slots.length} horários`}`} aria-current={date === t ? "date" : undefined}
+        className={`m-cell ${out ? "out" : ""} ${date === t ? "today" : ""} ${fer ? "feriado" : ""}`} onClick={() => open(<DayModal date={date} unit={unit} somenteLeitura={somenteLeitura} />)}>
         <span className="dn">{dd.getDate()}</span>
-        {fer && <div className="m-feriado" title={`${fer} — a escola não abre`}>🚫 {fer}</div>}
-        {evs}{more}<div className="m-dots">{dots}</div>
-      </div>
+        {fer && <span className="m-feriado" title={`${fer} — a escola não abre`}>🚫 {fer}</span>}
+        {evs}{more}<span className="m-dots">{dots}</span>
+      </button>
     );
   }
   return <div className="month-grid">{dows.map((d) => <div key={d} className="month-dow">{d}</div>)}{cells}</div>;
@@ -1514,11 +1520,12 @@ function FinanceiroOperacao({ unit }) {
                   <td data-l="Status do mês">
                     {!inv ? (
                       <span className="badge b-muted">não gerado</span>
-                    ) : inv.status === "pago" ? (
+                    ) : inv.status === "pago" ? (<>
                       <span className="badge b-ok" title={inv.baixaManual ? "Baixa dada no painel — recebido por fora do Pix" : "Confirmado pelo Sicredi"}>
                         ✓ pago{inv.paidAt ? " em " + fmtDate(String(inv.paidAt).slice(0, 10)) : ""}{inv.baixaManual ? " · baixa manual" : ""}
                       </span>
-                    ) : inv.status === "cancelado" ? (
+                      <Recibo fatura={inv} />
+                    </>) : inv.status === "cancelado" ? (
                       <span
                         className="badge b-muted"
                         style={{ background: "rgba(220,53,69,0.08)", color: "var(--danger)", border: "1px solid rgba(220,53,69,0.25)" }}
@@ -1933,7 +1940,7 @@ export function Financeiro({ go, params }) {
 
   useEffect(() => {
     if (params?.tab) setTab(params.tab);
-  }, [params?.tab]);
+  }, [params]);
 
   return (
     <>

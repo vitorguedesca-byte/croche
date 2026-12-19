@@ -1,0 +1,25 @@
+.fqc-pwa-controls { display: flex; flex-wrap: wrap; align-items: center; gap: .55rem; }
+.fqc-pwa-controls p { flex: 1 0 100%; font-size: .88rem; margin: .15rem 0 .2rem; text-wrap: pretty; }
+.fqc-pwa-controls .btn { white-space: normal; min-block-size: var(--toque, 2.75rem); }
+.fqc-pwa-controls .btn-outline { background: #fff; color: var(--green-deep); border: 1px solid var(--line); }
+.fqc-pwa-controls .btn-outline:hover { background: #e8f0e3; color: var(--green-deep); }
+.fqc-convite-instalacao {
+  min-inline-size: 0;
+  display: flex; align-items: start; gap: .75rem;
+  padding: .8rem; margin: 0 0 .9rem;
+  border: 1px solid #d7e2d1; border-radius: 1rem; background: #f0f4ec;
+  color: var(--green-deep);
+}
+.fqc-convite-instalacao > img { flex: none; border-radius: .7rem; }
+.fqc-convite-conteudo { min-inline-size: 0; }
+.fqc-convite-conteudo > strong { display: block; line-height: 1.25; }
+.fqc-convite-conteudo > p { font-size: .88rem; margin-block: .25rem .45rem; text-wrap: pretty; }
+.fqc-convite-conteudo .btn { padding-inline: .7rem; }
+.portal-pagina > .fqc-convite-instalacao { margin-block-end: 0; }
+.fqc-pwa-preferencias {
+  display: grid; gap: .65rem; max-inline-size: 42rem;
+  background: #fff; border: 1px solid var(--line); border-radius: var(--radius); padding: 1rem;
+}
+.fqc-pwa-preferencias h2 { color: var(--green-deep); font-size: 1.3rem; }
+.fqc-pwa-preferencias > p { color: var(--muted); font-size: .9rem; }
+@media print { .fqc-convite-instalacao { display: none; } }

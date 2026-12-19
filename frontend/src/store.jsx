@@ -8,7 +8,7 @@ const StoreContext = createContext(null);
 // De quanto em quanto tempo o painel se atualiza sozinho (polling).
 const REFRESH_MS = 25000;
 
-export function StoreProvider({ children }) {
+export function StoreProvider({ children, ativo = true }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -16,7 +16,7 @@ export function StoreProvider({ children }) {
   const inFlight = useRef(false); // evita buscas sobrepostas
 
   const reload = useCallback(async () => {
-    if (inFlight.current) return;
+    if (!ativo || inFlight.current) return;
     inFlight.current = true;
     setRefreshing(true);
     try {
@@ -33,7 +33,7 @@ export function StoreProvider({ children }) {
       inFlight.current = false;
       setRefreshing(false);
     }
-  }, []);
+  }, [ativo]);
 
   // Carga inicial
   useEffect(() => { if (getToken()) reload(); }, [reload]);

@@ -1,0 +1,83 @@
+import { WaIcon } from "./icons.jsx";
+import PwaControls from "./PwaControls.jsx";
+import { Evolucao } from "./RotinasPortal.jsx";
+import { PesquisaAluna } from "./Satisfacao.jsx";
+import { Chaves } from "./Chaves.jsx";
+import { AvatarPerfil, EditarFotoPerfil } from "./FotoPerfil.jsx";
+import { faixaHorario, fmtDate, fmtDateLong, money } from "./helpers.js";
+import "./portal-alunas.css";
+
+export const SECOES_ALUNAS = [
+  { id: "inicio", titulo: "Início" },
+  { id: "agenda", titulo: "Agenda" },
+  { id: "mensalidade", titulo: "Mensalidade", icone: "carteira" },
+  { id: "perfil", titulo: "Perfil" },
+];
+
+export function secaoDoEndereco() {
+  const fragmento = window.location.hash.slice(1);
+  return SECOES_ALUNAS.some(secao => secao.id === fragmento) ? fragmento : "inicio";
+}
+
+export function ProximaAulaInicio({ booking, duracao, dias, onAgenda, onPagar }) {
+  const aguardando = booking?.status === "aguardando" && booking.value > 0;
+  return <section className="portal-painel alunas-proxima">
+    <div className="alunas-proxima-info">
+      <h2>{booking ? "Próxima aula" : "Aulas"}</h2>
+      {booking ? <>
+        <p className="alunas-proxima-data">{fmtDateLong(booking.date)}</p>
+        <p>{faixaHorario(booking.time, duracao)}{booking.unit && <> · {booking.unit}</>}</p>
+      </> : <p>Você ainda não tem aulas agendadas.</p>}
+    </div>
+    {booking && <span className={`alunas-proxima-status${aguardando ? " alunas-proxima-pendente" : ""}`}>
+      {aguardando ? "Aguardando Pix" : dias <= 0 ? "Hoje" : dias === 1 ? "Amanhã" : `Em ${dias} dias`}
+    </span>}
+    <div className="alunas-proxima-acoes">
+      {aguardando && <button type="button" className="btn" onClick={onPagar}>Pagar reserva</button>}
+      <button type="button" className={`btn${aguardando ? " sec" : ""}`} onClick={onAgenda}>Ver agenda</button>
+    </div>
+  </section>;
+}
+
+export function MensalidadeInicio({ invoice, atrasada, onAbrir }) {
+  return <button className="alunas-aviso" type="button" onClick={onAbrir}>
+    <span>
+      <strong>{atrasada ? "Mensalidade em atraso" : "Mensalidade próxima do vencimento"}</strong>
+      <span>Vencimento em {fmtDate(invoice.dueDate)} · {money(invoice.encargos?.total ?? invoice.amountCents / 100)}</span>
+    </span>
+    <span className="alunas-seta" aria-hidden="true">›</span>
+  </button>;
+}
+
+export function PerfilAluna({ ativo, cliente, portalKey, foto, urlFoto, onEditarFoto, suporteHref, onAtualizar, onSair, onTrocarUnidade, atualizando }) {
+  const plano = cliente.plan === "mensalista"
+    ? (cliente.mensalistaTipo === "escala" ? "Mensalista por escala" : "Mensalista de horário fixo")
+    : "Aulas avulsas";
+  return <>
+    <section className="portal-painel alunas-perfil">
+      <div className="perfil-identidade-linha">
+        <AvatarPerfil nome={cliente.name} foto={foto} grande />
+        <div>
+          <h2>{cliente.name}</h2>
+          <p>{[cliente.unit, plano].filter(Boolean).join(" · ")}</p>
+        </div>
+      </div>
+      <p>Sua foto aparece aqui e na agenda das instrutoras.</p>
+      <EditarFotoPerfil url={urlFoto} foto={foto} onMudou={onEditarFoto} />
+    </section>
+    {ativo && <Evolucao portalKey={portalKey} key={portalKey} />}
+    <PesquisaAluna portalKey={portalKey} />
+    <Chaves portalKey={portalKey} />
+    <section className="portal-painel alunas-perfil-acoes" aria-labelledby="aluna-preferencias">
+      <h2 id="aluna-preferencias">Aplicativo e avisos</h2>
+      <PwaControls scope="/portal" portalKey={portalKey} />
+    </section>
+    <section className="portal-painel alunas-perfil-acoes" aria-labelledby="aluna-atendimento">
+      <h2 id="aluna-atendimento">Atendimento e conta</h2>
+      <a className="btn sec" href={suporteHref} target="_blank" rel="noreferrer"><WaIcon size={20} /> Falar com a escola</a>
+      <button type="button" className="btn sec" onClick={onAtualizar} disabled={atualizando}>{atualizando ? "Atualizando…" : "Atualizar portal"}</button>
+      {onTrocarUnidade && <button className="btn sec" onClick={onTrocarUnidade}>Trocar unidade</button>}
+      <button type="button" className="btn ghost" onClick={onSair}>Sair da conta</button>
+    </section>
+  </>;
+}

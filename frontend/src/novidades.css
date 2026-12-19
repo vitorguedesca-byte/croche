@@ -1,0 +1,60 @@
+.chave-perfil, .chave-perfil form, .chave-entrar { display:grid; gap:.7rem; min-width:0; }
+.chave-perfil, .chave-entrar { margin-top:.8rem; }
+.chave-entrar .btn { display:flex; justify-content:center; gap:.45rem; width:100%; min-height:46px; }
+.chave-perfil label { display:grid; gap:.4rem; }
+.chave-perfil input, .mes-cabecalho input { min-width:0; max-width:100%; border:1px solid #d7ded1; border-radius:12px; background:#fff; font:inherit; padding:.55rem; min-height:44px; color:#194432; }
+.chave-perfil p, .chave-entrar p, .mes-relatorio p { line-height:1.5; color:#555f55; font-size:.9rem; }
+.chave-item, .avisos-topo, .avisos-acoes, .mes-cabecalho { display:flex; align-items:center; justify-content:space-between; gap:.6rem; flex-wrap:wrap; }
+.avisos-sino { position:relative; flex:none; margin-left:auto; background:white; color:#22563e; border:1px solid #d7ded1; width:44px; height:44px; border-radius:50%; display:grid; place-items:center; }
+.avisos-sino span { position:absolute; right:-3px; top:-3px; background:#a74324; color:#fff; padding:2px 5px; min-width:19px; font:bold 12px/16px sans-serif; border-radius:20px; }
+.avisos-dialogo { border:0; padding:0; margin:auto; width:min(29rem,94vw); max-height:80dvh; background:#fffdf9; border-radius:22px; color:#19372d; overscroll-behavior:contain; }
+.avisos-dialogo::backdrop { background:#142a2277; }
+.avisos-topo { background:#fffdf9; position:sticky; top:0; padding:.7rem 1rem; border-bottom:1px solid #d7ded1; }
+.avisos-topo button { font-size:1.45rem; border:0; border-radius:50%; width:44px; height:44px; background:#eff4ec; color:inherit; }
+.avisos-lista { display:grid; gap:.6rem; padding:1rem; text-align:left; }
+.avisos-lista article { padding:.75rem; background:#f7f4ef; border-radius:14px; }
+.avisos-lista article.aviso-novo { background:#eaf3e6; }
+.avisos-lista p { margin: .25rem 0; line-height:1.5; font-size:.94rem; color:#283e34; }
+.avisos-lista small, .avisos-acoes { color:#506351; font-size:.82rem; }
+.avisos-lista button { padding:0; border:none; background:none; color:#145a3a; min-height:40px; font:inherit; font-weight:700; text-decoration:underline; text-underline-offset:.2em; }
+.portal-cabecalho .avisos-festa { margin-top:.85rem; border-radius:16px; background:#f8e5d5; color:#703e27; padding:1rem; line-height:1.5; }
+.mes-relatorio.admin-report-group { background:#fff; border:1px solid #e5ddd0; border-radius:20px; padding:clamp(.8rem,2vw,1.5rem); display:grid; grid-template-columns:minmax(0,1fr); gap:1rem; min-width:0; }
+.mes-cabecalho label { display:flex; align-items:center; gap:.6rem; min-width:0; }
+.mes-saldo, .mes-graficos { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:1rem; }
+.mes-saldo { background:#173f31; color:#fffdf3; padding:1.15rem; border-radius:16px; }
+.mes-saldo strong { display:block; font-size:clamp(1.45rem,3vw,2rem); font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+.mes-saldo small { color:#d5e9cc; }
+.mes-graficos section { background:#faf6ef; padding:1rem; border-radius:16px; }
+.mes-graficos h3 { font-size:1rem; }
+.mes-barra { margin-top:.6rem; display:flex; gap:.35rem; flex-wrap:wrap; justify-content:space-between; font-size:.88rem; }
+.mes-barra div { width:100%; height:10px; background:#e7e4d9; border-radius:1rem; }
+.mes-barra i { display:block; height:100%; background:#277253; border-radius:inherit; }
+.mes-graficos section+section i { background:#b4603f; }
+.mes-barra:last-child i { opacity:.6; }
+.mes-relatorio table { width:100%; table-layout:fixed; border-collapse:collapse; font-variant-numeric:tabular-nums; }
+.mes-relatorio :is(th,td) { text-align:right; white-space:normal; padding:.55rem .25rem; overflow-wrap:anywhere; border-bottom:1px solid #e7e4d9; }
+.mes-relatorio th:first-child { text-align:left; }
+.mes-relatorio .btn { justify-self:start; }
+@media(max-width:620px){
+  .mes-saldo, .mes-graficos { grid-template-columns:minmax(0,1fr); }
+  .mes-relatorio :is(th,td) { font-size:.78rem; letter-spacing:0; text-transform:none; }
+}
+@media screen and (max-width: 760px) {
+  .content .mes-relatorio table, .content .mes-relatorio tbody { display:block; }
+  .content .mes-relatorio thead { display:none; }
+  .content .mes-relatorio tbody tr { display:block; padding:.65rem 0; margin:0; border:0; border-bottom:1px solid #e4e4db; box-shadow:none; border-radius:0; }
+  .content .mes-relatorio tbody th { display:block; font-size:.94rem; padding:0 0 .4rem; border:0; }
+  .content .mes-relatorio td[data-l] { display:flex; width:100%; align-items:baseline; justify-content:space-between; gap:.4rem; padding:.25rem 0; font-size:.85rem; border:0; }
+  .content .mes-relatorio td[data-l]::before { font-size:.81rem; font-weight:500; text-transform:none; color:#566456; margin:0; letter-spacing:0; }
+}
+@media print {
+  .content .mes-relatorio table { display:table; }
+  .content .mes-relatorio thead { display:table-header-group; }
+  .content .mes-relatorio tbody { display:table-row-group; }
+  .content .mes-relatorio tbody tr { display:table-row; box-shadow:none; }
+  .content .mes-relatorio td[data-l] { display:table-cell; width:auto; text-align:right; }
+  .content .mes-relatorio td[data-l]::before { display:none; }
+  body:has(.mes-relatorio) :is(.sidebar,.topbar,.admin-reports > :not(.mes-relatorio),.mes-relatorio button,.mes-cabecalho label,.admin-shortcuts) { display:none!important; }
+  body:has(.mes-relatorio) :is(.admin-app,.main,.admin-reports,fieldset,.content) { display:block!important; margin:0!important; padding:0!important; width:100%!important; height:auto!important; overflow:visible!important; }
+  .mes-relatorio { print-color-adjust:exact; break-inside:avoid; }
+}

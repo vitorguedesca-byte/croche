@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, useCallback, useRef, useEffect, useMemo, useLayoutEffect } from "react";
+import { createContext, useContext, useState, useCallback, useRef, useEffect, useMemo, useLayoutEffect, useId } from "react";
 import { createPortal } from "react-dom";
 import { STATUS, contemBusca } from "./helpers.js";
 import { canAccess } from "./api.js";
@@ -13,14 +13,23 @@ export function ModalProvider({ children }) {
      fora passam por ela; `close()` e `open()` chamados pelo próprio fluxo
      (terminou, voltou ao perfil) fecham direto. */
   const guardRef = useRef(null);
+  const opener = useRef(null);
   const open = useCallback((el) => {
     const module = el?.type?.accessModule;
     if (module && !canAccess(module, 2)) { toast("Seu perfil permite apenas consulta ou não tem acesso a esta ação.", "info"); return; }
     const readModule = el?.type?.accessReadModule;
     if (readModule && !canAccess(readModule)) { toast("Seu perfil não tem acesso a esta consulta.", "info"); return; }
+    const focused = document.activeElement;
+    if (focused instanceof HTMLElement && !focused.closest(".overlay")) opener.current = focused;
     guardRef.current = null; setNode(el);
   }, []);
-  const close = useCallback(() => { guardRef.current = null; setNode(null); }, []);
+  const close = useCallback(() => {
+    guardRef.current = null;
+    const control = opener.current;
+    opener.current = null;
+    setNode(null);
+    if (control?.isConnected) requestAnimationFrame(() => control.focus({ preventScroll: true }));
+  }, []);
   useEffect(() => { window.addEventListener("fqc-access", close); return () => window.removeEventListener("fqc-access", close); }, [close]);
   const dismiss = useCallback(async () => {
     const guard = guardRef.current;
@@ -45,6 +54,8 @@ export const useModal = () => useContext(ModalContext);
    true/false — perguntada antes de fechar pelo × ou pelo clique fora. */
 export function Modal({ title, children, footer, size, subheader, confirmClose }) {
   const { dismiss, setGuard } = useModal();
+  const titleId = useId();
+  const dialog = useRef(null);
   const confirmRef = useRef(confirmClose);
   confirmRef.current = confirmClose;
   const temGuarda = !!confirmClose;
@@ -53,11 +64,30 @@ export function Modal({ title, children, footer, size, subheader, confirmClose }
     setGuard(() => (confirmRef.current ? confirmRef.current() : true));
     return () => setGuard(null);
   }, [temGuarda, setGuard]);
+  useLayoutEffect(() => {
+    if (!dialog.current?.contains(document.activeElement)) dialog.current?.focus({ preventScroll: true });
+  }, []);
+  const onKeyDown = event => {
+    if (event.defaultPrevented) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      dismiss();
+    } else if (event.key === "Tab" && dialog.current?.contains(event.target)) {
+      const controls = [...dialog.current.querySelectorAll('a[href],button,input,select,textarea,[tabindex]')]
+        .filter(el => el.tabIndex >= 0 && !el.matches(":disabled") && el.getClientRects().length && getComputedStyle(el).visibility !== "hidden");
+      const first = controls[0] || dialog.current;
+      const last = controls.at(-1) || dialog.current;
+      if ((event.shiftKey && [first, dialog.current].includes(event.target)) || (!event.shiftKey && event.target === last)) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+      }
+    }
+  };
   return (
-    <div className={`modal${size ? " modal-" + size : ""}`} onClick={(e) => e.stopPropagation()}>
+    <div ref={dialog} className={`modal${size ? " modal-" + size : ""}`} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1} onKeyDown={onKeyDown} onClick={(e) => e.stopPropagation()}>
       <div className="modal-h">
-        <h3>{title}</h3>
-        <button onClick={dismiss}>×</button>
+        <h3 id={titleId}>{title}</h3>
+        <button type="button" aria-label="Fechar janela" onClick={dismiss}>×</button>
       </div>
       {subheader && <div className="modal-sub">{subheader}</div>}
       <div className="modal-b">{children}</div>
@@ -135,7 +165,7 @@ export function Select({
     const up = below < popH + 14 && r.top > below;
     /* O menu pode ser mais largo que o botão (filtro compacto com nome
        comprido: "Pagamento não realizado"), sem passar da borda da tela. */
-    const width = Math.max(r.width, 300);
+    const width = Math.min(Math.max(r.width, 300), window.innerWidth - 16);
     setPos({
       left: Math.max(8, Math.min(r.left, window.innerWidth - width - 8)),
       width,

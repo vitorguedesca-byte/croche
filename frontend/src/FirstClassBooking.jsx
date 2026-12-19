@@ -574,19 +574,19 @@ export default function FirstClassBooking({ onBack, fromSite }) {
   };
 
   return (
-    <div className="pt-bg">
+    <main className="pt-bg">
       <div className="pt-container">
         {toast && <div className="pt-toast">{toast}</div>}
         <div className="pt-fc-head">
           <img src="/logo-1.PNG" className="pt-logo" alt="Fios que Curam" />
           <h1>{volta ? "Sua volta às aulas" : isAvulso ? "Sua aula avulsa" : "Sua matrícula"}</h1>
           {step !== "done" && (
-            <div className="pt-steps">
-              <span className={`pt-step ${stepNum >= 1 ? "on" : ""}`}>1 · Unidade</span>
-              <span className={`pt-step ${stepNum >= 2 ? "on" : ""}`}>2 · Horário</span>
-              <span className={`pt-step ${stepNum >= 3 ? "on" : ""}`}>3 · Seus dados</span>
-              <span className={`pt-step ${stepNum >= 4 ? "on" : ""}`}>4 · {isAvulso ? "Opção e pagamento" : "Plano e pagamento"}</span>
-            </div>
+            <ol className="pt-steps" aria-label="Etapas da matrícula">
+              <li aria-current={stepNum === 1 ? "step" : undefined} className={`pt-step ${stepNum >= 1 ? "on" : ""}`}>1 · Unidade</li>
+              <li aria-current={stepNum === 2 ? "step" : undefined} className={`pt-step ${stepNum >= 2 ? "on" : ""}`}>2 · Horário</li>
+              <li aria-current={stepNum === 3 ? "step" : undefined} className={`pt-step ${stepNum >= 3 ? "on" : ""}`}>3 · Seus dados</li>
+              <li aria-current={stepNum === 4 ? "step" : undefined} className={`pt-step ${stepNum >= 4 ? "on" : ""}`}>4 · {isAvulso ? "Opção e pagamento" : "Plano e pagamento"}</li>
+            </ol>
           )}
         </div>
 
@@ -982,6 +982,6 @@ export default function FirstClassBooking({ onBack, fromSite }) {
 
         {onBack && step !== "done" && <div style={{ textAlign: "center", marginTop: "1.5rem" }}><button className="pt-link" onClick={onBack}>{fromSite ? "← Voltar ao site" : "← Voltar ao painel"}</button></div>}
       </div>
-    </div>
+    </main>
   );
 }

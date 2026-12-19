@@ -1,3 +1,4 @@
+import { EntrarComChave } from "./Chaves.jsx";
 import { useState, useEffect } from "react";
 import { api, setToken, setSession } from "./api.js";
 
@@ -53,7 +54,7 @@ export default function AdminLogin() {
   }
 
   return (
-    <div style={S.wrap}>
+    <main className="login-shell">
       <form style={S.card} onSubmit={submit}>
         <img src="/logo-1.PNG" alt="Fios que Curam" style={S.logo} />
         <h1 style={S.title}>Painel Fios que Curam</h1>
@@ -76,23 +77,23 @@ export default function AdminLogin() {
           )
         ) : (
           <>
-            <label style={S.label}>Usuário</label>
-            <input style={S.input} value={username} autoFocus autoComplete="username"
+            <label style={S.label} htmlFor="admin-login-user">Usuário</label>
+            <input id="admin-login-user" style={S.input} value={username} autoFocus autoComplete="username"
               onChange={(e) => setUsername(e.target.value)} placeholder="ex.: inez" />
 
-            <label style={S.label}>Senha</label>
-            <input style={S.input} type="password" value={password}
+            <label style={S.label} htmlFor="admin-login-password">Senha</label>
+            <input id="admin-login-password" style={S.input} type="password" value={password}
               autoComplete={mode === "login" ? "current-password" : "new-password"}
               onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" />
 
             {(mode === "setup" || mode === "register") && (<>
-              <label style={S.label}>Confirmar senha</label>
-              <input style={S.input} type="password" value={password2}
+              <label style={S.label} htmlFor="admin-login-confirm">Confirmar senha</label>
+              <input id="admin-login-confirm" style={S.input} type="password" value={password2}
                 autoComplete="new-password"
                 onChange={(e) => setPassword2(e.target.value)} placeholder="••••••••" />
             </>)}
 
-            {err && <div style={S.err}>{err}</div>}
+            {err && <div style={S.err} role="alert">{err}</div>}
 
             <button style={{ ...S.btn, opacity: busy ? 0.6 : 1 }} disabled={busy} type="submit">
               {busy
@@ -105,13 +106,17 @@ export default function AdminLogin() {
             {mode === "login" && <p style={S.sub}>Para obter acesso ou redefinir sua senha, procure a Admin.</p>}
           </>
         )}
+        {mode === "login" && <EntrarComChave disabled={busy} aoEntrar={r => {
+          setToken(r.token, r.role, r.nome);
+          setSession(r);
+          window.location.reload();
+        }} />}
       </form>
-    </div>
+    </main>
   );
 }
 
 const S = {
-  wrap: { minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", background: "linear-gradient(160deg,var(--cream),var(--offwhite))", padding: "1.5rem" },
   card: { width: "min(400px,100%)", background: "#fff", border: "1px solid var(--line)", borderRadius: "var(--radius)", padding: "2.2rem", boxShadow: "var(--shadow)", display: "flex", flexDirection: "column" },
   logo: { height: 56, width: "auto", margin: "0 auto 1.1rem", display: "block" },
   title: { fontFamily: "'Fraunces',serif", fontWeight: 600, fontSize: "1.6rem", color: "var(--green-deep)", textAlign: "center", margin: 0 },

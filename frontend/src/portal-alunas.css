@@ -1,0 +1,49 @@
+:root:has(.portal-alunas) { scrollbar-gutter: stable; }
+@supports not (scrollbar-gutter: stable) {
+  :root:has(.portal-alunas) { overflow-y: scroll; }
+}
+.pt-bg.portal-pwa.portal-alunas {
+  background-color: #f3ecdf;
+  background-repeat: no-repeat;
+  background-size: 100% 100vh;
+  background-size: 100% 100svh;
+}
+
+.portal-pagina[hidden] { display: none; }
+.portal-pagina:not([hidden]) { display: grid; grid-template-columns: minmax(0, 1fr); gap: .9rem; align-content: start; }
+.portal-pagina > :is(.pt-fidelity, .pt-next, .pt-repo, .pt-card, .mini-agenda, .pt-aula, .pt-h2, .agendamentos-panel) { margin-block: 0; }
+.portal-pagina > .pt-h2 { font-size: 1.3rem; }
+.portal-pagina .mini-agenda { scroll-margin-top: 1rem; }
+.portal-pagina .mini-grid { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+.portal-pagina .mini-cell { min-block-size: var(--toque); padding-inline: 0; }
+.portal-pagina .pt-filtro { margin: 0; }
+.portal-pagina .pt-filtro button { min-block-size: var(--toque); }
+.portal-pagina .op-beneficio { margin-block: 0; }
+.portal-pagina .btn { min-block-size: var(--toque); }
+.alunas-proxima { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 1rem .55rem; align-items: start; }
+.alunas-proxima h2 { font: 750 .91rem/1.2 var(--font-interface); color: var(--green-deep); margin-block-end: .5rem; }
+.alunas-proxima p { color: var(--muted); font-size: .9rem; overflow-wrap: anywhere; }
+.alunas-proxima .alunas-proxima-data { color: var(--ink); font-size: clamp(1.03rem, 4vw, 1.25rem); font-weight: 750; }
+.alunas-proxima-status {
+  color: var(--portal-acento); background: var(--portal-acento-suave); border-radius: .5rem; padding: .32rem .5rem;
+  font-size: .77rem; font-weight: 750; max-inline-size: 7.5rem; text-align: center;
+}
+.alunas-proxima-pendente { color: #733a25; background: #f6eadc; }
+.alunas-proxima-acoes { grid-column: 1/-1; display: flex; flex-wrap: wrap; gap: .55rem; }
+.alunas-proxima-acoes .btn { flex: 1 1 8rem; justify-content: center; }
+.alunas-aviso {
+  display: flex; align-items: center; justify-content: space-between; gap: .75rem;
+  color: #5f392a; background: #fbefe2; border: 1px solid #ecdac5; border-radius: 1rem;
+  text-align: start; padding: .8rem 1rem; min-block-size: var(--toque);
+}
+.alunas-aviso span span { display: block; font-size: .88rem; margin-block-start: .15rem; }
+.alunas-seta { font-size: 1.55rem; flex: none; }
+.alunas-perfil { display: grid; gap: .75rem; }
+.alunas-perfil h2, .alunas-perfil-acoes h2 { color: var(--green-deep); font-size: 1.25rem; }
+.alunas-perfil p { color: var(--muted); font-size: .9rem; }
+.alunas-perfil-acoes { display: grid; gap: .65rem; }
+.alunas-perfil-acoes > .btn { justify-self: start; }
+.portal-pwa .pt-toast { top: max(.8rem, env(safe-area-inset-top)); }
+@media (min-width: 740px) {
+  .alunas-proxima-acoes .btn { flex: 0 1 auto; }
+}

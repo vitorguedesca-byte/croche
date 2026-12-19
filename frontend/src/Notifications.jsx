@@ -1,7 +1,8 @@
 import { useState, useMemo, useEffect, useRef } from "react";
+import { useAvisos, HistoricoAvisos } from "./Avisos.jsx";
 import { useStore } from "./store.jsx";
 import { WaIcon } from "./icons.jsx";
-import { api } from "./api.js";
+import { api, getSession } from "./api.js";
 import { confirmModal, toast } from "./toast.jsx";
 import {
   todayISO, fmtDate, money, waLink,
@@ -224,16 +225,18 @@ function NotifRow({ n, nav, unread, onResolver }) {
 export function Notifications({ go }) {
   const { data, run } = useStore();
   const [open, setOpen] = useState(false);
-  const [lastSeen, setLastSeen] = useState(() => Number(localStorage.getItem(SEEN_KEY)) || 0);
+  const historico = useAvisos();
+  const chave = SEEN_KEY + ":" + getSession()?.username;
+  const [lastSeen, setLastSeen] = useState(() => Number(localStorage.getItem(chave)) || 0);
   const ref = useRef();
 
   const notifs = useMemo(() => (data ? buildNotifications(data) : []), [data]);
   const events = useMemo(() => notifs.filter((n) => n.event).sort((a, b) => b.time - a.time), [notifs]);
   const reminders = useMemo(() => notifs.filter((n) => !n.event), [notifs]);
-  const unreadCount = events.filter((n) => n.time.getTime() > lastSeen).length;
+  const unreadCount = historico.pendentes.length + events.filter((n) => n.time.getTime() > lastSeen).length;
 
-  const markSeen = () => { const now = Date.now(); localStorage.setItem(SEEN_KEY, String(now)); setLastSeen(now); };
-  const toggle = () => setOpen((o) => { const nv = !o; if (nv) markSeen(); return nv; });
+  const markSeen = () => { const now = Date.now(); localStorage.setItem(chave, String(now)); setLastSeen(now); historico.ler(); };
+  const toggle = () => { if (!open) historico.carregar(); setOpen(!open); };
   const nav = (fn) => { setOpen(false); fn(go); };
 
   /* Sai da lista só depois de confirmado: é dinheiro na conta, e o aviso some
@@ -272,12 +275,13 @@ export function Notifications({ go }) {
         <div className="notif-panel">
           <div className="notif-h">
             <b>Notificações</b>
-            {events.length > 0 && <button onClick={markSeen}>Marcar como lidas</button>}
+            {unreadCount > 0 && <button onClick={markSeen}>Marcar como lidas</button>}
           </div>
           <div className="notif-list">
-            {events.length === 0 && reminders.length === 0 && (
+            {historico.itens.length === 0 && events.length === 0 && reminders.length === 0 && (
               <div className="notif-empty"><div style={{ fontSize: "1.9rem" }}>✨</div><span>Tudo tranquilo por aqui.</span></div>
             )}
+            {(historico.itens.length > 0 || historico.erro) && <HistoricoAvisos avisos={historico} compacto />}
             {events.map((n) => <NotifRow key={n.id} n={n} nav={nav} unread={n.time.getTime() > lastSeen} onResolver={resolverPix} />)}
             {reminders.length > 0 && <div className="notif-sep">Lembretes</div>}
             {reminders.map((n) => <NotifRow key={n.id} n={n} nav={nav} unread={false} />)}

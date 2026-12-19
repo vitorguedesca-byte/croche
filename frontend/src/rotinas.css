@@ -1,0 +1,35 @@
+.rt-card,.rt-grupo,.previsao-caixa {color:#273f32;min-width:0;overflow-wrap:anywhere}
+.rt-card {margin:16px 0;padding:clamp(14px,3vw,22px);background:#fff;border:1px solid #e6ddd0;border-radius:18px;text-align:left}
+.rt-card h2,.previsao-caixa h2,.rt-card h3,.rt-grupo h3 {font-family:Georgia,serif;color:#20593d;margin:0;font-size:1.23rem;line-height:1.25}
+.rt-card h3 {font-size:1.08rem;margin-top:6px}
+.rt-card p,.rt-grupo p,.previsao-caixa p,.rt-card small,.rt-agendar small {color:#635c50;font-size:.9rem;line-height:1.5;margin:8px 0 12px;white-space:pre-wrap}
+.rt-linha {display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+.rt-item {border-top:1px solid #ede7dd;margin-top:14px;padding-top:12px}
+.rt-numeros {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,132px),1fr));gap:8px;margin:16px 0}
+.rt-numeros>div {font-size:.83rem;padding:12px;background:#f0f4ec;border-radius:12px}
+.rt-numeros b,.rt-curva b {display:block;font-size:1.06rem;margin-top:5px;font-variant-numeric:tabular-nums}
+.rt-curva {margin:12px 0;padding:16px;border-radius:14px;background:#faf6ee}
+.rt-curva svg {display:block;width:100%;height:clamp(100px,20vw,210px);margin:12px 0}
+.rt-ano,.rt-form label {display:grid;gap:5px;font-size:.86rem;font-weight:600;color:#355a43;min-width:0}
+.rt-ano {display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:5px 0}
+.rt-form {display:grid;gap:12px}
+.rt-form input,.rt-form textarea,.rt-ano select {display:block;background:#fdfaf5;color:#2d4234;box-sizing:border-box;border:1px solid #dad5c9;border-radius:11px;font:400 16px system-ui;padding:9px;min-height:44px;min-width:0;max-width:100%}
+.rt-form input,.rt-form textarea {width:100%}
+.rt-link,.rt-btn,.rt-chamada button {cursor:pointer;font:600 .9rem system-ui;border:0;border-radius:12px;min-height:44px;padding:8px 14px;color:#fff;background:#226441}
+.rt-link {background:none;color:#1d6740;padding:6px 0}
+.rt-chamada {display:flex;gap:6px;flex-wrap:wrap;padding:0 10px 10px;width:100%;box-sizing:border-box}
+.rt-chamada button {background:#f0f3eb;color:#23553a;flex:1;font-size:.83rem;padding:7px}
+.rt-chamada button[aria-pressed=true] {color:white;background:#226441;opacity:1}
+.rt-chamada button:nth-child(2)[aria-pressed=true] {background:#9f4529}
+.rt-chamada p {width:100%}
+.rt-agendar {display:grid;margin-bottom:8px;justify-items:start}
+.rt-agendar small {margin:0;font-size:.8rem}
+.rt-card summary,.previsao-caixa summary {color:#1f603c;font-weight:600;line-height:1.4;cursor:pointer;padding:10px 0}
+.rt-card .rt-alerta,.previsao-caixa .rt-alerta {color:#973b25}
+@media(max-width:540px) {
+ .rt-numeros {grid-template-columns:repeat(2,minmax(0,1fr))}
+ .rt-numeros>div:last-child:nth-child(odd) {grid-column:1/-1}
+ .rt-curva b {font-size:.88rem}
+ .rt-curva {padding:10px}
+}
+@media print {.rt-numeros,.rt-curva,.rt-item {break-inside:avoid}.previsao-caixa button{display:none}}

@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { api, getToken, setToken, isInstrutora, getNome, canAccess, getSession } from "./api.js";
 import Usuarios from "./Usuarios.jsx";
 import { canView, canEditView } from "./access.js";
@@ -17,9 +17,19 @@ import Funil, { LeadForm } from "./Funil.jsx";
 import { exportBookingsCsv } from "./exports.js";
 import ClientPortal from "./ClientPortal.jsx";
 import FirstClassBooking from "./FirstClassBooking.jsx";
+import { SinoAvisos, useAvisos } from "./Avisos.jsx";
+import { Chaves } from "./Chaves.jsx";
 import { Notifications } from "./Notifications.jsx";
 import { toast } from "./toast.jsx";
-import { ExportarAlunosLeadsExcel } from "./ExportarAlunosLeadsExcel.jsx";
+import PwaControls, { ConviteInstalacao, disconnectPush } from "./PwaControls.jsx";
+import GestaoFinanceira from "./GestaoFinanceira.jsx";
+import AulasMinistradas from "./AulasMinistradas.jsx";
+import PortalInstrutora from "./PortalInstrutora.jsx";
+import { AdministrarBeneficios } from "./Beneficios.jsx";
+import BuscaPainel, { AtalhosDoPainel, AtalhosDoTopo, useAtalhosPainel } from "./AdminAtalhos.jsx";
+import CentralRelatorios from "./CentralRelatorios.jsx";
+import AdminMenu from "./AdminMenu.jsx";
+import "./admin-painel.css";
 
 // O painel se atualiza sozinho a cada 25s e sempre que a aba volta ao foco
 // (ver store.jsx) — por isso não há botão de atualizar na barra do topo.
@@ -40,33 +50,35 @@ function rotaPublica() {
 }
 
 const NAV = [
-  { sep: "Operação" },
-  { view: "dashboard", ic: "📊", label: "Painel" },
-  { view: "agenda", ic: "📅", label: "Agenda" },
-  { view: "marcacoes", ic: "📝", label: "Marcações" },
-  { sep: "Relacionamento" },
-  { view: "clientes", ic: "👩", label: "Alunos" },
-  { view: "funil", ic: "🎯", label: "Funil de leads" },
-  { view: "rel-contatos", ic: "📋", label: "Relatório de Alunos e Leads" },
-  { view: "aniversariantes", ic: "🎂", label: "Aniversariantes" },
-  { view: "madrinhas", ic: "🌟", label: "Madrinhas de turma" },
-  { view: "disparo", ic: "📣", label: "Disparo WhatsApp" },
-  { sep: "Financeiro" },
-  { view: "financeiro", ic: "💰", label: "Financeiro" },
-  { view: "rel-vendas", ic: "📈", label: "Relatório de vendas" },
-  { view: "rel-vagas", ic: "🪑", label: "Relatório de vagas" },
-  { view: "rel-presentes", ic: "🎁", label: "Relatório de presentes" },
-  { view: "rel-campanhas", ic: "🎟️", label: "Relatório de campanhas" },
-  { view: "campanhas", ic: "🎟️", label: "Campanhas e códigos" },
-  { sep: "Site" },
-  { view: "depoimentos", ic: "⭐", label: "Depoimentos" },
-  { sep: "Sistema" },
-  { view: "acessos", ic: "🔐", label: "Usuários e acessos" },
-  { view: "config", ic: "⚙️", label: "Configurações" },
+  { view: "dashboard", grupoMenu: "operacao", ic: "📊", label: "Painel" },
+  { view: "agenda", grupoMenu: "operacao", ic: "📅", label: "Agenda" },
+  { view: "aulas-ministradas", grupoMenu: "operacao", ic: "🧶", label: "Aulas ministradas" },
+  { view: "marcacoes", grupoMenu: "operacao", ic: "📝", label: "Marcações" },
+  { view: "clientes", grupoMenu: "relacionamento", ic: "👩", label: "Alunos" },
+  { view: "funil", grupoMenu: "relacionamento", ic: "🎯", label: "Funil de leads" },
+  { view: "aniversariantes", grupoMenu: "relacionamento", ic: "🎂", label: "Aniversariantes" },
+  { view: "madrinhas", grupoMenu: "relacionamento", ic: "🌟", label: "Madrinhas de turma" },
+  { view: "disparo", grupoMenu: "relacionamento", ic: "📣", label: "Disparo WhatsApp" },
+  { view: "beneficios", grupoMenu: "relacionamento", ic: "🎫", label: "Cartão de benefícios" },
+  { view: "campanhas", grupoMenu: "relacionamento", ic: "🎟️", label: "Campanhas e códigos" },
+  { view: "financeiro", grupoMenu: "financeiro", ic: "💰", label: "Financeiro" },
+  { view: "gestao-financeira", grupoMenu: "financeiro", ic: "🧾", label: "Contas e caixa" },
+  { view: "central-relatorios", grupoMenu: "relatorios", ic: "📑", label: "Central de relatórios" },
+  { view: "rel-vendas", grupoMenu: "relatorios", ic: "📈", label: "Relatório de vendas" },
+  { view: "rel-vagas", grupoMenu: "relatorios", ic: "🪑", label: "Relatório de vagas" },
+  { view: "rel-presentes", grupoMenu: "relatorios", ic: "🎁", label: "Relatório de presentes" },
+  { view: "rel-campanhas", grupoMenu: "relatorios", ic: "🎟️", label: "Relatório de campanhas" },
+  { view: "rel-contatos", grupoMenu: "relatorios", ic: "📋", label: "Relatório de Alunos e Leads" },
+  { view: "depoimentos", grupoMenu: "site", ic: "⭐", label: "Depoimentos" },
+  { view: "perfil", grupoMenu: "sistema", ic: "👤", label: "Perfil" },
+  { view: "acessos", grupoMenu: "sistema", ic: "🔐", label: "Usuários e acessos" },
+  { view: "config", grupoMenu: "sistema", ic: "⚙️", label: "Configurações" },
 ];
+const NOMES_SECOES = { operacao: "Operação", relacionamento: "Relacionamento", financeiro: "Financeiro", relatorios: "Relatórios", site: "Site", sistema: "Sistema" };
 const TITLES = {
   dashboard:    ["Painel",        "Visão geral da operação"],
   agenda:       ["Agenda",        "Horários e ocupação por unidade"],
+  "aulas-ministradas": ["Aulas ministradas", "Registro, relatório e fechamento por instrutora"],
   marcacoes:    ["Marcações",     "Novos e alunas com acesso — confirmações e remarcações"],
   clientes:     ["Alunos",        "Alunos, leads e novatos — CRM e contato direto"],
   funil:        ["Funil de leads", "Do primeiro contato até a matrícula — com quem falar e de onde vêm as alunas"],
@@ -74,9 +86,12 @@ const TITLES = {
   aniversariantes: ["Aniversariantes", "Quem faz aniversário na semana e no mês"],
   madrinhas:    ["Madrinhas de turma", "Quem é madrinha e o presente de 1 aula que cada uma ganha por mês"],
   disparo:      ["Disparo WhatsApp", "Mensagem para várias alunas de uma vez, pelo WhatsApp oficial"],
-  financeiro:   ["Financeiro",    "Mensalidades, cobranças e fluxo de caixa"],
-  mensalistas:  ["Financeiro",    "Mensalidades, cobranças e fluxo de caixa"],
-  recebimentos: ["Financeiro",    "Mensalidades, cobranças e fluxo de caixa"],
+  financeiro:   ["Financeiro", "Mensalidades, cobranças Pix e métricas"],
+  "gestao-financeira": ["Contas e caixa", "Acompanhe contas, baixas, saldos e conciliação bancária"],
+  "central-relatorios": ["Central de relatórios", "Consulte os relatórios do financeiro, da agenda e do relacionamento"],
+  beneficios: ["Cartão de benefícios", "Arte do cartão, parceiros e usos"],
+  mensalistas:  ["Financeiro", "Mensalidades, cobranças e fluxo de caixa"],
+  recebimentos: ["Financeiro", "Mensalidades, cobranças e fluxo de caixa"],
   "rel-vendas": ["Relatório de vendas", "O que entrou no período, por unidade e no total"],
   "rel-vagas":  ["Relatório de vagas",  "Capacidade, ocupação e tipos de aluna — por unidade e no total"],
   "rel-presentes": ["Relatório de presentes", "Aulas de presente dadas e o que aconteceu com elas — não é valor a receber"],
@@ -84,25 +99,28 @@ const TITLES = {
   campanhas:    ["Campanhas e códigos", "Vouchers de promoção: isenção, desconto, aula experimental e prêmios"],
   depoimentos:  ["Depoimentos",   "Gerencie os depoimentos exibidos no site"],
   acessos:      ["Usuários e acessos", "Usuários, perfis, permissões e histórico"],
+  perfil:       ["Perfil", "Preferências deste aparelho"],
   config:       ["Configurações", "Padrões do sistema, unidades e profissionais"],
 };
 
-const SIDEBAR_ACTION_ICONS = {
-  preview: "M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6-10-6-10-6Z M14.5 12a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0Z",
-  download: "M12 3v12m-4-4 4 4 4-4M5 15v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4",
-  logout: "M10 17l5-5-5-5m5 5H3m11-8h5a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-5",
-};
+const ROTINAS = [
+  { id: "mensalidades-pix", view: "financeiro", params: { tab: "operacao" }, ic: "💰", label: "Mensalidades e Pix", descricao: "Cobranças, baixas de mensalidades e alertas de Pix" },
+  { id: "contas-a-pagar", view: "gestao-financeira", params: { aba: "pagar" }, ic: "🧾", label: "Contas a pagar", descricao: "Despesas, vencimentos e pagamentos das instrutoras" },
+  { id: "contas-a-receber", view: "gestao-financeira", params: { aba: "receber" }, ic: "🧾", label: "Contas a receber", descricao: "Receitas da escola e mensalidades em aberto" },
+  { id: "conciliacao", view: "gestao-financeira", params: { aba: "conciliacao" }, ic: "🧾", label: "Conciliação bancária", descricao: "Extratos OFX e movimentos a conciliar" },
+];
 
-function SidebarActionLabel({ icon, format, children }) {
-  return (
-    <>
-      <svg className="side-action-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-        <path d={SIDEBAR_ACTION_ICONS[icon]} />
-      </svg>
-      <span className="side-action-label">{children}</span>
-      {format && <span className="side-action-format">{format}</span>}
-    </>
-  );
+function SinoEquipe() {
+  const avisos = useAvisos();
+  return <SinoAvisos avisos={avisos} />;
+}
+
+function PerfilEquipe() {
+  return <section className="fqc-pwa-preferencias">
+    <h2>Aplicativo e notificações</h2>
+    <PwaControls scope="/admin" />
+    <Chaves />
+  </section>;
 }
 
 export default function App() {
@@ -112,12 +130,10 @@ export default function App() {
   const instrutora = isInstrutora();
   useEffect(() => {
     const update = () => accessChanged(n => n + 1);
-    const sync = e => { if (e.key?.startsWith("fqc_admin_")) window.location.reload(); };
     window.addEventListener("fqc-access", update);
-    window.addEventListener("storage", sync);
-    return () => { window.removeEventListener("fqc-access", update); window.removeEventListener("storage", sync); };
+    return () => window.removeEventListener("fqc-access", update);
   }, []);
-  const [view, setView] = useState(instrutora ? "agenda" : "dashboard");
+  const [view, setView] = useState("dashboard");
   const [viewParams, setViewParams] = useState({});
   // Modo tablet (quiosque da sala): fica gravado para sobreviver a recarga do
   // aparelho. Entra com #tablet e sai com #sairtablet.
@@ -134,6 +150,55 @@ export default function App() {
   const [mode, setMode] = useState(() => rotaPublica() || "admin");
   const fromSite = useState(() => !!rotaPublica())[0];
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [buscaPainel, setBuscaPainel] = useState(null);
+  const identidade = getSession()?.id ?? getSession()?.username;
+  const { fixados, alternar } = useAtalhosPainel(identidade);
+  const painelAtivo = mode === "admin" && !kiosk && !instrutora && !!getToken() && !!data && !error;
+  const menuRef = useRef(null);
+  const sidebarRef = useRef(null);
+  const viewTitleRef = useRef(null);
+
+  useEffect(() => {
+    if (!painelAtivo) return;
+    const abrirBusca = event => {
+      if (event.repeat || event.defaultPrevented || !(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== "k") return;
+      if (document.querySelector("dialog[open], .overlay")) return;
+      event.preventDefault();
+      setBuscaPainel({ modo: "buscar" });
+    };
+    window.addEventListener("keydown", abrirBusca);
+    return () => window.removeEventListener("keydown", abrirBusca);
+  }, [painelAtivo]);
+
+  const closeMenu = () => {
+    setSidebarOpen(false);
+    menuRef.current?.focus();
+  };
+  useEffect(() => {
+    if (!sidebarOpen) return;
+    const sidebar = sidebarRef.current;
+    (sidebar?.querySelector(".nav-item.active") || sidebar?.querySelector(".nav-item"))?.focus();
+    const escape = event => {
+      if (event.key === "Escape" && !event.defaultPrevented) {
+        setSidebarOpen(false);
+        menuRef.current?.focus();
+      }
+    };
+    document.addEventListener("keydown", escape);
+    return () => document.removeEventListener("keydown", escape);
+  }, [sidebarOpen]);
+
+  useEffect(() => {
+    if (mode !== "admin" || kiosk) return;
+    const sync = event => { if (event.key?.startsWith("fqc_admin_")) window.location.reload(); };
+    const refresh = event => { if (event.data?.type === "fqc-refresh" && getToken()) reload(); };
+    window.addEventListener("storage", sync);
+    navigator.serviceWorker?.addEventListener("message", refresh);
+    return () => {
+      window.removeEventListener("storage", sync);
+      navigator.serviceWorker?.removeEventListener("message", refresh);
+    };
+  }, [mode, kiosk, reload]);
 
   useEffect(() => {
     if (["#agendar", "#portal", "#aluno", "#tablet", "#sairtablet"].includes(window.location.hash)) {
@@ -189,14 +254,27 @@ export default function App() {
   );
   if (!data) return <div className="empty" style={{ padding: "4rem" }}><div className="ic">🧶</div><p>Carregando…</p></div>;
 
+  const sair = async () => {
+    await disconnectPush("/admin").catch(() => {});
+    try { await api.admin.logout(); } catch {}
+    setToken(null);
+    window.location.reload();
+  };
+  if (instrutora) return <PortalInstrutora nome={getNome()} onSair={sair} />;
+
   const go = (v, params = {}) => {
 
     if (v === "mensalistas") { v = "financeiro"; params = { tab: "operacao", ...params }; }
     if (v === "recebimentos") { v = "financeiro"; params = { tab: "metricas", ...params }; }
     if (!canView(v)) { toast("Seu perfil não tem acesso a esta tela.", "info"); return; }
-    setView(v); setViewParams(params); setSidebarOpen(false);
+    setView(v); setViewParams({ ...params }); setSidebarOpen(false);
+    if (sidebarOpen || v !== currentView) requestAnimationFrame(() => {
+      if (v !== currentView) window.scrollTo({ top: 0, left: 0, behavior: "instant" });
+      if (sidebarOpen) viewTitleRef.current?.focus({ preventScroll: true });
+    });
   };
-  const currentView = canView(view) ? view : NAV.find(n => n.view && canView(n.view))?.view;
+  const primeiraTela = NAV.find(n => n.view && canView(n.view))?.view;
+  const currentView = canView(view) ? view : primeiraTela;
   const somenteLeitura = !canEditView(currentView);
   const actions = {
     agenda: <button className="btn" onClick={() => open(<SlotForm />)}>＋ Novo horário</button>,
@@ -209,6 +287,7 @@ export default function App() {
     acessos: Usuarios,
     dashboard: Dashboard,
     agenda: Agenda,
+    "aulas-ministradas": AulasMinistradas,
     marcacoes: Marcacoes,
     clientes: Clientes,
     funil: Funil,
@@ -216,6 +295,9 @@ export default function App() {
     madrinhas: Madrinhas,
     disparo: Disparo,
     financeiro: Financeiro,
+    "gestao-financeira": GestaoFinanceira,
+    "central-relatorios": CentralRelatorios,
+    beneficios: AdministrarBeneficios,
     mensalistas: Financeiro,
     recebimentos: Financeiro,
     "rel-vendas": RelatorioVendas,
@@ -226,70 +308,57 @@ export default function App() {
     campanhas: Campanhas,
     depoimentos: Depoimentos,
     config: Config,
+    perfil: PerfilEquipe,
   }[currentView];
   const [tituloAtual, subtituloAtual] = TITLES[currentView] || ["Acesso ao painel", "Nenhum módulo liberado. Solicite um perfil à Admin."];
-  const nav = NAV.filter((n, i) => n.view ? canView(n.view) : NAV.slice(i + 1, NAV.findIndex((m, j) => j > i && m.sep) < 0 ? undefined : NAV.findIndex((m, j) => j > i && m.sep)).some(m => m.view && canView(m.view)));
+  const telas = NAV.filter(item => canView(item.view)).map(item => ({ ...item, id: item.view, grupo: NOMES_SECOES[item.grupoMenu], descricao: TITLES[item.view]?.[1] }));
+  const destinos = [...telas, ...ROTINAS.filter(item => canView(item.view)).map(item => ({ ...item, grupo: "Financeiro" }))];
+  const atalhos = fixados.map(id => destinos.find(item => item.id === id)).filter(Boolean);
   const podeExportarMarcacoes = canAccess("relatorios");
   const podeExportarAlunosLeads = podeExportarMarcacoes || canAccess("alunos") || canAccess("funil");
+  const acaoAtual = canEditView(currentView) ? actions[currentView] : null;
+  const organizarAtalhos = () => setBuscaPainel({ modo: "organizar" });
+  const navegarPorAtalho = (view, params) => {
+    go(view, params);
+    requestAnimationFrame(() => viewTitleRef.current?.focus({ preventScroll: true }));
+  };
 
   return (
-    <div className="app">
-      {sidebarOpen && <div className="sidebar-backdrop" onClick={() => setSidebarOpen(false)} />}
-      <aside className={`sidebar ${sidebarOpen ? "open" : ""}`}>
-        <div className="brand">
-          <img src="/logo-1.PNG" alt="Fios que Curam" />
-          <div><b>Fios que Curam</b><span>{instrutora ? "Instrutoras · consulta" : "Gestão · Fios que Curam"}</span></div>
-        </div>
-        {nav.map((n, i) => n.sep
-          ? <div key={i} className="nav-sep">{n.sep}</div>
-          : <button key={i} className={`nav-item ${currentView === n.view ? "active" : ""}`} onClick={() => go(n.view)}><span className="ic">{n.ic}</span> {n.label}</button>)}
-        <div className="spacer" />
-        <div className="side-foot">
-          {instrutora && <p className="side-foot-note">Acesso somente para consulta</p>}
-          {getSession()?.role === "admin" && (
-            <button type="button" className="side-action side-action-preview" onClick={() => setMode("cliente")}>
-              <SidebarActionLabel icon="preview">Ver como aluno</SidebarActionLabel>
-            </button>
-          )}
-          {podeExportarAlunosLeads && (
-            <section aria-labelledby="side-exports-title">
-              <h2 id="side-exports-title" className="side-exports-title">Exportações</h2>
-              <div className="side-exports">
-                <ExportarAlunosLeadsExcel
-                  className="side-action"
-                  title="Baixar planilha Excel (.xlsx) com alunos ativos, ex-alunos e leads"
-                  preparingLabel={<SidebarActionLabel icon="download" format="Excel">Gerando…</SidebarActionLabel>}
-                  downloadLabel={<SidebarActionLabel icon="download" format="Excel">Baixar planilha</SidebarActionLabel>}
-                >
-                  <SidebarActionLabel icon="download" format="Excel">Alunos e leads</SidebarActionLabel>
-                </ExportarAlunosLeadsExcel>
-                {podeExportarMarcacoes && (
-                  <button type="button" className="side-action" onClick={() => exportBookingsCsv(data)}>
-                    <SidebarActionLabel icon="download" format="CSV">Marcações</SidebarActionLabel>
-                  </button>
-                )}
-              </div>
-            </section>
-          )}
-          <button type="button" className="side-action side-action-logout" onClick={async () => { try { await api.admin.logout(); } catch {} setToken(null); window.location.reload(); }}>
-            <SidebarActionLabel icon="logout">Sair da conta</SidebarActionLabel>
-          </button>
-        </div>
-      </aside>
+    <div className="app admin-app">
+      {sidebarOpen && <button type="button" className="sidebar-backdrop" aria-label="Ocultar navegação" onClick={closeMenu} />}
+      <AdminMenu raiz={sidebarRef} aberto={sidebarOpen} telas={telas} selecionada={currentView}
+        navegar={go} sair={sair} exportarAlunos={podeExportarAlunosLeads}
+        exportarMarcacoes={podeExportarMarcacoes ? () => exportBookingsCsv(data) : null}
+        verComoAluno={getSession()?.role === "admin" ? () => { setSidebarOpen(false); setMode("cliente"); } : null} />
 
       <div className="main">
-        <div className="topbar">
-          <div style={{ display: "flex", alignItems: "center", gap: ".8rem" }}>
-            <button className="menu-btn" onClick={() => setSidebarOpen((o) => !o)}>☰</button>
-            <div><h1>{tituloAtual}</h1><div className="sub">{subtituloAtual}</div></div>
+        <header className={`topbar${acaoAtual ? " has-action" : ""}`}>
+          <div className="topbar-heading">
+            <button ref={menuRef} type="button" className="menu-btn" aria-label="Menu do painel" aria-expanded={sidebarOpen} aria-controls="navegacao-painel" onClick={() => sidebarOpen ? closeMenu() : setSidebarOpen(true)}>☰</button>
+            <div><h1 ref={viewTitleRef} id="titulo-painel" tabIndex={-1}>{tituloAtual}</h1><div className="sub">{subtituloAtual}</div></div>
           </div>
-          <div className="topbar-right">{canEditView(currentView) && actions[currentView]}{getSession()?.role === "admin" && <Notifications go={go} />}</div>
-        </div>
-        <div className="content">
-          {somenteLeitura && currentView && !["dashboard", "rel-vendas", "rel-vagas", "rel-presentes", "rel-contatos"].includes(currentView) && <p className="access-readonly-banner">Seu perfil permite somente consulta neste módulo.</p>}
-          {Body ? <fieldset className="access-fieldset" disabled={currentView === "config" && somenteLeitura}><Body key={currentView} go={go} params={viewParams} somenteLeitura={somenteLeitura} /></fieldset> : <p>Nenhum módulo liberado. Solicite a revisão do seu perfil à Admin.</p>}
-        </div>
+          <div className="topbar-right">
+            {acaoAtual && <div className="admin-topbar-action">{acaoAtual}</div>}
+            <div className="admin-topbar-controls">
+              <button type="button" className="admin-search-trigger" aria-label="Buscar telas" aria-haspopup="dialog" aria-keyshortcuts="Control+K Meta+K" onClick={() => setBuscaPainel({ modo: "buscar" })}>
+                <span className="admin-search-icon" aria-hidden="true" /><span className="admin-search-label">Buscar telas</span>
+              </button>
+              {getSession()?.role === "admin" ? <Notifications go={go} /> : <SinoEquipe />}
+            </div>
+          </div>
+        </header>
+        {Body && <AtalhosDoTopo itens={atalhos} telaAtual={currentView} onNavegar={navegarPorAtalho}
+          onOrganizar={organizarAtalhos} onVerTodos={() => setBuscaPainel({ modo: "favoritos" })} />}
+        <main className="content" aria-labelledby="titulo-painel">
+          <ConviteInstalacao scope="/admin" visivel={currentView === primeiraTela && currentView !== "perfil"} />
+          {somenteLeitura && currentView && !["dashboard", "central-relatorios", "aulas-ministradas", "rel-vendas", "rel-vagas", "rel-presentes", "rel-contatos", "perfil"].includes(currentView) && <p className="access-readonly-banner">Seu perfil permite somente consulta neste módulo.</p>}
+          {Body ? <fieldset className="access-fieldset admin-workspace" data-view={currentView} disabled={currentView === "config" && somenteLeitura}>
+            <Body key={currentView} go={go} params={viewParams} somenteLeitura={somenteLeitura} atalhos={currentView === "dashboard" && <AtalhosDoPainel itens={atalhos} onNavegar={navegarPorAtalho} onOrganizar={organizarAtalhos} />} />
+          </fieldset> : <p>Nenhum módulo liberado. Solicite a revisão do seu perfil à Admin.</p>}
+        </main>
       </div>
+      <BuscaPainel itens={buscaPainel?.modo === "favoritos" ? atalhos : destinos} fixados={fixados} alternar={alternar}
+        pedido={buscaPainel} modo={buscaPainel?.modo} onNavegar={navegarPorAtalho} />
     </div>
   );
 }
