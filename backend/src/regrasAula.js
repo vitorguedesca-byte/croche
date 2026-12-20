@@ -75,6 +75,18 @@
 // ela que a replicação diferencia a grade normal das ocorrências unitárias.
 export const PGTO_PLANO = "Mensalista";
 
+/* Como nasce a marcação comum feita pela aluna no portal.
+   Mensalista: aula do plano, confirmada, sem cobrança própria.
+   Quem não é mensalista paga a aula: nasce aguardando, com o valor da aula
+   avulsa e pedindo o Pix ao Sicredi. Antes nascia com R$ 0 e sem Pix — a tela
+   "Pagar reserva" mostrava R$ 0,00 e nenhum QR code para pagar. */
+export function dadosMarcacaoPortal(client, settings = {}) {
+  if (client?.plan === "mensalista") {
+    return { status: "confirmada", value: 0, paid: false, paymentMethod: PGTO_PLANO, cobrarPix: false };
+  }
+  return { status: "aguardando", value: Number(settings.valorAvulsa) || 40, paid: false, paymentMethod: null, cobrarPix: true };
+}
+
 /* Horizonte padrão de tudo que o painel faz em lote. Espelhado em
    frontend/src/helpers.js (SEMANAS_PADRAO / MESES_PADRAO) — ao mudar aqui,
    mude lá. 52 semanas ≈ 12 meses. */

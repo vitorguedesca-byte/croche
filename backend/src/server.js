@@ -69,6 +69,7 @@ import {
   ehSabado,
   fixaSemSabado,
   MOTIVO_REPOSICAO_SABADO,
+  dadosMarcacaoPortal,
 } from "./regrasAula.js";
 import {
   anosDoCalendario,
@@ -6930,17 +6931,28 @@ async function marcarAulaRegularPortal(client, slotId, db = prisma) {
     throw Object.assign(new Error("Turma lotada."), { code: 400 });
   await exigirRegras(client, slot, { db });
 
-  const mensalista = client.plan === "mensalista";
+  const { cobrarPix, ...dados } = dadosMarcacaoPortal(client, SETTINGS);
   return db.booking.create({
     data: {
       clientId: client.id, clientName: client.name, phone: client.phone || "", unit: slot.unit, date: slot.date, time: slot.time, prof: slot.prof || profFor(slot.unit),
       slotId: slot.id,
-      status: mensalista ? "confirmada" : "aguardando",
-      value: 0,
-      paid: false,
-      paymentMethod: mensalista ? PGTO_PLANO : null,
+      ...dados,
     },
   });
+}
+
+/* A aula paga marcada no portal já sai com o QR: a aluna toca em "Pagar
+   reserva" e o Pix está lá. Se o Sicredi falhar, a reserva fica mesmo assim —
+   a tela mostra a chave Pix e o WhatsApp, como antes. */
+async function comPixDaReserva(booking, client) {
+  if (booking.status !== "aguardando" || booking.paid || !(Number(booking.value) > 0)) return booking;
+  try {
+    const { txid, pixCode } = await emitirPixDaReserva(booking, { name: client.name });
+    return { ...booking, txid, pixCode };
+  } catch (e) {
+    console.warn(`[portal] Pix da reserva ${booking.id} (${client.name}) não saiu: ${e.message}`);
+    return booking;
+  }
 }
 
 app.post("/api/portal/:key/book", wrap(async (req, res) => {
@@ -6984,7 +6996,7 @@ app.post("/api/portal/:key/book", wrap(async (req, res) => {
     const booking = tipoMensalista(client) === "escala"
       ? await prisma.$transaction(db => marcarAulaRegularPortal(client, req.body.slotId, db), { isolationLevel: "Serializable" })
       : await marcarAulaRegularPortal(client, req.body.slotId);
-    return res.json(booking);
+    return res.json(await comPixDaReserva(booking, client));
   } catch (e) {
     if (e.code === "P2034")
       return res.status(409).json({ error: "A agenda foi atualizada. Confira os horários e tente novamente." });
