@@ -407,7 +407,8 @@ export default function ClientPortal({ onBack, fromSite, kiosk, onSairKiosk }) {
   // padrões que serão reservados por 12 meses. Escala não monta grade: marca
   // cada ocorrência separadamente.
   const precisaMontarGrade = cliente.plan === "mensalista" && cliente.mensalistaTipo !== "escala" && !!cliente.weeklyFreq && !temGradeRegular;
-  const podeConverter = (cliente.plan !== "mensalista" && cliente.matriculaStatus !== "devolvida") || precisaMontarGrade;
+  // Já mensalista em outra unidade (outra ficha): não convida a matricular de novo aqui
+  const podeConverter = (cliente.plan !== "mensalista" && cliente.matriculaStatus !== "devolvida" && !data.mensalistaEm) || precisaMontarGrade;
 
   // Mensagem de retorno ao liberar a aula: diz se virou crédito de reposição ou não.
   const avisoLiberacao = (r, base) => {

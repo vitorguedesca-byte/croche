@@ -14,7 +14,8 @@ import { criarPush } from "./push.js";
 import { criarChaves } from "./chaves.js";
 import { relatorioMensal } from "./relatorioMensal.js";
 import { criarOfertasDeVaga } from "./ofertasDeVaga.js";
-import { createEnrollment, findEnrollment, checkEnrollmentChange, withEnrollment, portalEnrollments, selectPortalEnrollment } from "./clientEnrollment.js";
+import { createEnrollment, findEnrollment, checkEnrollmentChange, withEnrollment, portalEnrollments, selectPortalEnrollment, mensalistaEmOutraFicha } from "./clientEnrollment.js";
+import { parabensDoDia } from "./aniversarios.js";
 import { bindPortalBookingScope, bookingWhere, clientForPanelBooking, ownsPortalBooking, resolveBookingClient } from "./portalBookingScope.js";
 import { waWebhookJson } from "./waWebhookAuth.js";
 import { criarRegistroEventos, montarHistorico } from "./historicoAluna.js";
@@ -6591,16 +6592,10 @@ async function rodadaAniversariantes() {
     },
   });
 
-  const aniversariantesHoje = clients.filter((c) => {
-    if (!c.birthday || !c.phone) return false;
-    const bmmdd = c.birthday.slice(5);
-    if (bmmdd !== mmddHoje) return false;
-    // se já enviou mensagem este ano, não repete
-    if (c.aniversarioMsgAt && c.aniversarioMsgAt.startsWith(anoHoje)) return false;
-    return true;
-  });
+  // Uma mensagem por pessoa: a aluna com ficha em duas unidades recebia duas.
+  const aniversariantesHoje = parabensDoDia(clients, { mmdd: mmddHoje, ano: anoHoje });
 
-  for (const c of aniversariantesHoje) {
+  for (const { enviar: c, ids } of aniversariantesHoje) {
     try {
       /* Parabéns é a mensagem MAIS provável de pegar a janela fechada: não há
          nenhuma transação por trás, é a escola falando do nada. Por isso o
@@ -6614,8 +6609,8 @@ async function rodadaAniversariantes() {
         });
         await registrarWaEnvio(r, { phone: c.phone, kind: "aniversario" });
       }
-      await prisma.client.update({
-        where: { id: c.id },
+      await prisma.client.updateMany({
+        where: { id: { in: ids } },
         data: { aniversarioMsgAt: hoje },
       });
       console.log(`[aniversário wa] Mensagem de parabéns enviada para ${c.name} (${c.phone}).`);
@@ -6671,6 +6666,8 @@ app.get("/api/portal/:key", wrap(async (req, res) => {
   const ciclosEscala = cobrancaEscala ? resumoCiclosEscala(client, t, cobrancaEscala, bookings) : [];
   const extra = (await passeExtraDisponivel(client.id)) || (await passeExtraPendente(client.id));
   const presentes = await presentesDisponiveis(client.id, t);
+  // Já é mensalista em outra unidade: a ficha daqui não é convidada a se matricular de novo
+  const mensalistaEm = client.plan === "mensalista" ? null : mensalistaEmOutraFicha(await portalEnrollments(prisma, client.cpf), client);
   const ofertas = await ofertasVaga.ofertasDaAluna(client.id, available.filter(slot => !bookings.some(b => b.slotId === slot.id && b.status !== "cancelada")));
   res.json({
     client: safeClient(client),
@@ -6685,6 +6682,8 @@ app.get("/api/portal/:key", wrap(async (req, res) => {
       weeklyFreq: client.weeklyFreq,
       ciclosEscala,
     },
+    // nome da unidade em que ela já é mensalista (outra ficha), ou null
+    mensalistaEm,
     // Aula extra comprada: null, ou { status, valor, pixCode, ... }
     extra: extra ? resumoPasse(extra) : null,
     valorAulaExtra: SETTINGS.valorAvulsa,
@@ -6911,6 +6910,16 @@ app.post("/api/portal/:key/enroll", wrap(async (req, res) => {
      grade direto. */
   const jaPagou = client.matriculaStatus === "paga" || client.matriculaStatus === "convertida" ||
     (client.plan === "mensalista" && !!client.weeklyFreq);
+  /* Mensalista em outra unidade, entrando pela ficha avulsa desta: pagaria taxa
+     e 1ª mensalidade de novo. Pelo portal não — se ela quer mesmo o plano nas
+     duas unidades, a escola faz pelo painel. */
+  if (!jaPagou) {
+    const outra = mensalistaEmOutraFicha(await portalEnrollments(prisma, client.cpf), client);
+    if (outra) return res.status(409).json({
+      error: `Você já é mensalista em ${outra}. Para usar seus créditos e sua grade, entre no portal escolhendo ${outra}. Quer fazer o plano também nesta unidade? Chame a gente no WhatsApp. 💚`,
+      codigo: "MENSALISTA_EM_OUTRA_UNIDADE",
+    });
+  }
   try {
     res.json(jaPagou
       ? await converterEmMensalista(client, { ...(req.body || {}), exigirGrade: true, novata: true })

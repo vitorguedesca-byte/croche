@@ -47,6 +47,15 @@ export async function portalEnrollments(prisma, cpfRaw) {
   return prisma.client.findMany({ where: { cpf }, orderBy: { id: "asc" } });
 }
 
+/* A aluna já é mensalista em outra unidade? Devolve o nome dessa unidade (ou
+   "outra unidade"), ou null. Serve para o portal não convidar a ficha avulsa
+   dela a se matricular de novo — taxa e 1ª mensalidade cobradas outra vez.
+   `fichas` são as fichas do mesmo CPF (portalEnrollments). */
+export function mensalistaEmOutraFicha(fichas, client) {
+  const outra = (fichas || []).find((c) => c.id !== client?.id && c.plan === "mensalista" && c.status !== "cancelado");
+  return outra ? outra.unit || "outra unidade" : null;
+}
+
 export function selectPortalEnrollment(clients, unit) {
   if (unit) return clients.find(client => client.unit === unit) || null;
   if (new Set(clients.map(client => client.unit)).size > 1) {
