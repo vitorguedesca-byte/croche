@@ -496,6 +496,14 @@ model AvisoApp {
   @@index([titular, criadoEm])
 }
 
+// Par VAPID dos avisos push, criado pelo servidor quando o ambiente não traz um.
+model ChavePush {
+  id         Int      @id
+  publicKey  String   @db.VarChar(90)
+  privateKey String   @db.VarChar(60)
+  criadoEm   DateTime @default(now())
+}
+
 model PushDevice {
   id             Int      @id @default(autoincrement())
   endpointHash   String   @unique @db.Char(64)

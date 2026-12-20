@@ -12,7 +12,8 @@ const erro = "Chave indisponível. Entre com seu PIN ou senha e confira o Perfil
 
 export function criarChaves({ prisma, access, portalAuth }) {
   const router = Router();
-  const origens = new Set((process.env.PASSKEY_ORIGINS || "").split(",").map(s => s.trim()).filter(Boolean));
+  // O site abre com e sem www; cada endereço guarda as próprias chaves.
+  const origens = new Set((process.env.PASSKEY_ORIGINS || "https://fiosquecuram.com.br,https://www.fiosquecuram.com.br").split(",").map(s => s.trim()).filter(Boolean));
   const pendentes = new Map(), tentativas = new Map();
   function origem(req) {
     const origin = req.headers.origin;

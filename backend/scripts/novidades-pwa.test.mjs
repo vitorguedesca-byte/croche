@@ -73,6 +73,59 @@ test("a leitura fica na ficha autenticada e aniversários não se repetem por ap
   assert.equal((await req(path + "/ler", { ids: [1] })).status, 204);
 });
 
+test("sem chaves no ambiente o servidor cria um par uma vez e reaproveita o do banco", async t => {
+  const antes = { publica: process.env.PUSH_PUBLIC_KEY, privada: process.env.PUSH_PRIVATE_KEY };
+  delete process.env.PUSH_PUBLIC_KEY;
+  delete process.env.PUSH_PRIVATE_KEY;
+  t.after(() => {
+    if (antes.publica !== undefined) process.env.PUSH_PUBLIC_KEY = antes.publica;
+    if (antes.privada !== undefined) process.env.PUSH_PRIVATE_KEY = antes.privada;
+  });
+  let guardada = null, criadas = 0, outroProcesso = null;
+  const chavePush = {
+    findUnique: async ({ where }) => { assert.equal(where.id, 1); return guardada; },
+    create: async ({ data }) => {
+      criadas++;
+      if (outroProcesso) { guardada = outroProcesso; throw Object.assign(new Error("duplicada"), { code: "P2002" }); }
+      return (guardada = data);
+    },
+  };
+  const publica = async router => (await (await servidor(t, router))("/api/push")).json();
+
+  const primeira = await publica(criarPush({ prisma: { chavePush } }).router);
+  assert.match(primeira.publicKey, /^[\w-]{87}$/);
+  assert.equal(guardada.id, 1);
+  assert.match(guardada.privateKey, /^[\w-]{43}$/);
+  assert.deepEqual(await publica(criarPush({ prisma: { chavePush } }).router), primeira);
+  assert.equal(criadas, 1);
+
+  // Dois containers no mesmo deploy: quem perde a corrida usa o par do outro.
+  guardada = null;
+  outroProcesso = { id: 1, publicKey: primeira.publicKey, privateKey: "x".repeat(43) };
+  assert.deepEqual(await publica(criarPush({ prisma: { chavePush } }).router), primeira);
+
+  // Falha no banco não derruba o app: segue sem notificações e tenta de novo depois.
+  let falhas = 1;
+  const instavel = { ...chavePush, findUnique: async () => { if (falhas-- > 0) throw new Error("fora do ar"); return guardada; } };
+  const router = criarPush({ prisma: { chavePush: instavel } }).router;
+  const req = await servidor(t, router);
+  assert.equal((await (await req("/api/push")).json()).publicKey, null);
+  assert.equal((await (await req("/api/push")).json()).publicKey, primeira.publicKey);
+});
+
+test("chaves de acesso valem no endereço da escola mesmo sem configuração", async t => {
+  const antes = process.env.PASSKEY_ORIGINS;
+  delete process.env.PASSKEY_ORIGINS;
+  const router = criarChaves({ prisma: { chaveAcesso: { findUnique: async () => null } } });
+  if (antes !== undefined) process.env.PASSKEY_ORIGINS = antes;
+  const req = await servidor(t, router);
+  const base = "/api/auth/chaves/aluna/iniciar";
+  for (const origem of ["https://fiosquecuram.com.br", "https://www.fiosquecuram.com.br"]) {
+    assert.equal((await req(base, {}, origem)).status, 200, origem);
+  }
+  assert.equal((await req(base, {}, "https://outro-site.com.br")).status, 403);
+});
+
 test("chaves exigem origem configurada, verificação local e desafio de uso único", async t => {
   const antes = process.env.PASSKEY_ORIGINS;
   process.env.PASSKEY_ORIGINS = "http://localhost";

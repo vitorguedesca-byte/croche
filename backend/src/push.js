@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { createHash, ECDH } from "node:crypto";
-import { sendNotification, generateRequestDetails } from "web-push";
+import { sendNotification, generateRequestDetails, generateVAPIDKeys } from "web-push";
 import { can } from "./accessPolicy.js";
 import { bindPortalBookingScope, bookingWhere } from "./portalBookingScope.js";
 import { exigir, hojeBR, rota, texto } from "./operacao.js";
@@ -24,30 +24,62 @@ export function mensagemAniversario(client) {
   return "Feliz aniversário, " + nome + "! Que seu novo ano tenha tempo para criar, boas conversas e muitos pontos de alegria. Com carinho, Inez e equipe Fios que Curam. 💚";
 }
 
+function vapidValido(vapidDetails) {
+  try {
+    generateRequestDetails({ endpoint: "https://fcm.googleapis.com/" }, null, { vapidDetails });
+    return vapidDetails;
+  } catch {
+    console.warn("[push] configuração VAPID inválida");
+    return null;
+  }
+}
+
 export function criarPush({ prisma, feriadoNoDia }) {
   const router = Router();
-  const { PUSH_PUBLIC_KEY: publicKey, PUSH_PRIVATE_KEY: privateKey, PUSH_SUBJECT: subject } = process.env;
-  let vapidDetails;
-  if (publicKey && privateKey && subject) {
+  const subject = process.env.PUSH_SUBJECT || "mailto:contato@fiosquecuram.com.br";
+  const { PUSH_PUBLIC_KEY: publicKey, PUSH_PRIVATE_KEY: privateKey } = process.env;
+  /* Sem chaves no ambiente, o servidor cria o par uma única vez e o guarda no
+     banco: as inscrições dos aparelhos continuam valendo entre deploys. Se um
+     dia as chaves forem para o ambiente, elas passam a valer e os aparelhos já
+     inscritos precisam ativar os avisos de novo. */
+  let vapidDetails = null, carregando = null;
+  async function chavesDoBanco() {
+    const guardada = await prisma.chavePush.findUnique({ where: { id: 1 } });
+    if (guardada) return guardada;
     try {
-      vapidDetails = { subject, publicKey, privateKey };
-      generateRequestDetails({ endpoint: "https://fcm.googleapis.com/" }, null, { vapidDetails });
-    } catch {
-      vapidDetails = null;
-      console.warn("[push] configuração VAPID inválida");
+      return await prisma.chavePush.create({ data: { id: 1, ...generateVAPIDKeys() } });
+    } catch (error) {
+      // Outro container do mesmo deploy criou o par primeiro.
+      if (error.code === "P2002") return prisma.chavePush.findUnique({ where: { id: 1 } });
+      throw error;
     }
+  }
+  function obterVapid() {
+    carregando ||= (async () => {
+      if (publicKey && privateKey) return vapidValido({ subject, publicKey, privateKey });
+      const chaves = await chavesDoBanco();
+      return vapidValido({ subject, publicKey: chaves.publicKey, privateKey: chaves.privateKey });
+    })().then(
+      valor => (vapidDetails = valor),
+      error => {
+        carregando = null;
+        console.warn("[push] chaves indisponíveis", error.code || error.name);
+        return null;
+      },
+    );
+    return carregando;
   }
 
   const identidade = req => req.portalClient ? { clientId: req.portalClient.id, adminId: null, sessionVersion: null } : { adminId: req.admin.id, clientId: null, sessionVersion: req.admin.sessionVersion };
   for (const path of ["/api/push", "/api/portal/:key/push"]) {
-    router.get(path, rota(async (_req, res) => res.json({ publicKey: vapidDetails?.publicKey || null })));
+    router.get(path, rota(async (_req, res) => res.json({ publicKey: (await obterVapid())?.publicKey || null })));
     router.post(`${path}/status`, rota(async (req, res) => {
       const endpointHash = hash(endpointValido(req.body.endpoint));
       const active = !!await prisma.pushDevice.findFirst({ where: { endpointHash, ...identidade(req) }, select: { id: true } });
       res.json({ active });
     }));
     router.post(path, rota(async (req, res) => {
-      exigir(vapidDetails, "As notificações ainda não foram configuradas.", 503);
+      exigir(await obterVapid(), "As notificações ainda não foram configuradas.", 503);
       const endpoint = endpointValido(req.body.endpoint);
       const chave = texto(req.body.keys?.p256dh, 90, "Chave do dispositivo");
       const auth = texto(req.body.keys?.auth, 24, "Autorização do dispositivo");
@@ -190,7 +222,7 @@ export function criarPush({ prisma, feriadoNoDia }) {
         await prisma.avisoApp.deleteMany({ where: { criadoEm: { lt: new Date(Date.now() - 90 * 86400000) } } });
         ultimoDia = hoje;
       }
-      if (!vapidDetails) return;
+      if (!await obterVapid()) return;
       const desdeOntem = new Date(Date.now() - 24 * 60 * 60_000);
       const avisarEquipe = await prisma.pixAlerta.count({ where: { resolvidoAt: null } });
       const agendaHoje = await prisma.slot.count({ where: { date: hoje, bloqueada: false } });
