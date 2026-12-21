@@ -41,8 +41,12 @@ export const MOTIVOS_PERDA = {
   sem_resposta: "Parou de responder",
   outra_escola: "Foi para outra escola",
   nao_lead: "Não era lead (engano/spam)",
+  ja_aluna: "Já é aluna em outra unidade",
   outro: "Outro motivo",
 };
+
+/* Motivos que tiram a lead das contas do relatório: não era interessada nova. */
+export const FORA_DAS_CONTAS = ["nao_lead", "ja_aluna"];
 
 // De onde ela veio (marketing). null = ninguém sabe ainda — a ficha pede para perguntar.
 export const ORIGENS = ["anuncio", "redes", "indicacao", "google", "porta", "evento", "outro"];
@@ -88,6 +92,31 @@ export function ehReservaDeEntrada(b) {
 // Plano pago: mensalista, ou matrícula paga/convertida (a "matrícula a concluir" também — o dinheiro entrou).
 export const virouAluna = (c) =>
   !!c && (c.plan === "mensalista" || c.matriculaStatus === "paga" || c.matriculaStatus === "convertida");
+
+const semAcento = (s) => String(s || "").trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+
+/* A pessoa desta ficha já é aluna em OUTRA unidade? Devolve a ficha de lá, ou
+   null. A mesma pessoa pode ter uma ficha por unidade: a mensalista de
+   Ipatinga que marca uma aula em Timóteo ganha uma ficha nova, com cara de
+   1ª aula, e entrava no funil e na aba de leads como aluna nova (Júnia,
+   12/2026). Mesma pessoa = mesmo CPF; sem CPF, mesmo telefone e mesmo nome
+   (mãe e filha no mesmo número continuam pessoas diferentes). */
+export function alunaEmOutraUnidade(c, fichas) {
+  if (!c) return null;
+  const cpf = String(c.cpf || "").replace(/\D/g, "");
+  const tel = chaveTelefone(c.phone);
+  const nome = semAcento(c.name);
+  return (fichas || []).find((o) => {
+    if (o.id === c.id || !o.unit || o.unit === c.unit) return false;
+    // Só a ficha MAIS ANTIGA vale: senão duas matrículas da mesma pessoa
+    // se anulariam e nenhuma das duas contaria.
+    if (o.createdAt && c.createdAt ? new Date(o.createdAt) > new Date(c.createdAt) : o.id > c.id) return false;
+    if (o.status === "cancelado" || o.status === "inativo" || !virouAluna(o)) return false;
+    const cpfO = String(o.cpf || "").replace(/\D/g, "");
+    if (cpf.length === 11 && cpfO.length === 11) return cpf === cpfO;
+    return !!tel && chaveTelefone(o.phone) === tel && semAcento(o.name) === nome;
+  }) || null;
+}
 
 /* A ficha entra no funil sozinha? Lead em aberto sempre; quem passou pela
    entrada (1ª aula, matrícula) só se a ficha nasceu depois de FUNIL_DESDE —

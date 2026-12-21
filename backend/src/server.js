@@ -156,6 +156,9 @@ import {
   PASSOS_SITE,
   passoMaisLonge,
   descreverAulaSite,
+  alunaEmOutraUnidade,
+  virouAluna,
+  FORA_DAS_CONTAS,
 } from "./funil.js";
 import { waConfigured, waTemplatesConfigured, waVerify, sendWaText, sendWaTemplate, sendWaButtons, sendWaList, parseIncoming, parseStatuses, parseTemplateStatuses, normalizePhone, listWaTemplates, getWaPricingAnalytics, createWaTemplate, uploadWaMedia, uploadWaExemploTemplate } from "./wa.js";
 import { montarTemplate, textoComMarcadores, MARCADORES, LIMITES as LIMITES_TEMPLATE, MIDIAS_CABECALHO } from "./waTemplateRegras.js";
@@ -2826,7 +2829,11 @@ app.post(
     /* A volta da ex-aluna não é lead de anúncio nem entra no funil (ver
        volta.js): só o contexto fica guardado, para o Purchase do pagamento. */
     if (!painel && b.firstClass && criadas[0] && volta) guardarContexto(criadas[0].id, contextoDoNavegador(req));
-    if (!painel && b.firstClass && criadas[0] && !volta) {
+    /* Quem já é aluna em outra unidade e marca aqui não é lead nova: nem
+       evento de anúncio, nem funil (ver alunaEmOutraUnidade). */
+    const jaAluna = !painel && b.firstClass && criadas[0] && !volta && client ? await jaAlunaEmOutraUnidade(client) : null;
+    if (jaAluna) guardarContexto(criadas[0].id, contextoDoNavegador(req));
+    if (!painel && b.firstClass && criadas[0] && !volta && !jaAluna) {
       const ctx = contextoDoNavegador(req);
       guardarContexto(criadas[0].id, ctx);
       enviarEventoMeta({
@@ -3547,8 +3554,10 @@ async function confirmarPagamentoPorTxid(txid) {
     }
     console.log(`[sicredi] pagamento confirmado — reserva ${booking.id}`);
     // Anúncios: a venda confirmada pelo banco. Dedup com o Pixel pelo event_id.
-    if (booking.paymentMethod === "Aula Avulsa" || ehPagamentoDeMatricula(booking.paymentMethod)) {
-      const cli = await clientForPanelBooking(prisma, booking);
+    const vendaDeEntrada = booking.paymentMethod === "Aula Avulsa" || ehPagamentoDeMatricula(booking.paymentMethod);
+    const cli = vendaDeEntrada ? await clientForPanelBooking(prisma, booking) : null;
+    // A aula de quem já é aluna em outra unidade não é venda nova para o anúncio.
+    if (vendaDeEntrada && !(await jaAlunaEmOutraUnidade(cli))) {
       enviarEventoMeta({
         eventName: "Purchase",
         eventId: `purchase-${booking.id}`,
@@ -5740,6 +5749,7 @@ async function carregarDadosAlunosLeads() {
     sem_resposta: "Parou de responder",
     outra_escola: "Foi para outra escola",
     nao_lead: "Não era lead (engano/spam)",
+    ja_aluna: "Já é aluna em outra unidade",
     outro: "Outro motivo",
   };
 
@@ -8580,7 +8590,7 @@ async function campanhasDoDisparo(templates) {
    "Não era lead" (engano, spam) fica fora: não é contato da escola. */
 async function publicoAvancadoDoDisparo() {
   const leads = await prisma.lead.findMany({
-    where: { OR: [{ motivoPerda: null }, { motivoPerda: { not: "nao_lead" } }] },
+    where: { OR: [{ motivoPerda: null }, { motivoPerda: { notIn: FORA_DAS_CONTAS } }] },
     select: { id: true, nome: true, phone: true, unit: true, clientId: true, etapa: true, origem: true, canal: true, createdAt: true, perdidaAt: true, motivoPerda: true },
   });
   const desde = new Date(Date.now() - 30 * 24 * 3600_000);
@@ -11745,10 +11755,30 @@ const ROTULO_ORIGEM = {
   anuncio: "anúncio", redes: "Instagram/Facebook", indicacao: "indicação", google: "Google",
   porta: "passou na escola", evento: "evento", outro: "outra origem",
 };
+/* A pessoa desta ficha já é aluna em outra unidade? Busca as fichas do mesmo
+   CPF ou do mesmo telefone e pergunta à regra de funil.js. */
+async function jaAlunaEmOutraUnidade(client) {
+  if (!client) return null;
+  const cpf = onlyDigits(client.cpf);
+  // O telefone pode estar gravado com máscara: o filtro do banco é largo e a
+  // regra confere o número inteiro (chaveTelefone).
+  const fim = onlyDigits(client.phone).slice(-4);
+  const ou = [...(cpf.length === 11 ? [{ cpf }] : []), ...(fim.length === 4 ? [{ phone: { endsWith: fim } }] : [])];
+  if (!ou.length) return null;
+  try {
+    const fichas = await prisma.client.findMany({ where: { id: { not: client.id }, OR: ou }, select: SELECT_FICHA_FUNIL });
+    return alunaEmOutraUnidade(client, fichas);
+  } catch (e) {
+    // Quem chama está confirmando pagamento ou reserva: na dúvida, segue como antes.
+    console.warn(`[funil] fichas da mesma pessoa (${client.id}): ${e.message}`);
+    return null;
+  }
+}
+
 const SELECT_FICHA_FUNIL = {
   id: true, name: true, phone: true, unit: true, status: true, plan: true, matriculaStatus: true,
   matriculaAt: true, matriculaPainelAt: true, trialDate: true, firstClass: true, weeklyFreq: true,
-  origem: true, createdAt: true,
+  origem: true, createdAt: true, cpf: true,
 };
 const SELECT_RESERVA_FUNIL = {
   clientId: true, unit: true, clientName: true, paymentMethod: true, value: true, status: true, paid: true, paymentDate: true,
@@ -11864,6 +11894,10 @@ async function sincronizarFunil() {
   const leadPorFicha = new Map(leads.filter((l) => l.clientId).map((l) => [l.clientId, l]));
   const removidas = new Set();
   const novas = new Set();
+  /* Quem já é aluna em outra unidade não é lead nova: a ficha daqui não entra
+     no funil (ver alunaEmOutraUnidade). */
+  const jaAlunaEm = (c) => alunaEmOutraUnidade(c, clients);
+  const fichaDoFunil = (c) => entraNoFunil(c) && !jaAlunaEm(c);
 
   /* 1. Lead sem ficha: a ficha nasceu? A conversa do robô guarda a ficha que
         criou; sem ela, vale o telefone de uma ficha NOVA (de depois do
@@ -11872,10 +11906,10 @@ async function sincronizarFunil() {
     if (l.clientId || removidas.has(l.id)) continue;
     const cv = l.phoneKey ? convPorChave.get(l.phoneKey) : null;
     let ficha = cv?.clientId ? fichaPorId.get(cv.clientId) || null : null;
-    if (ficha && !entraNoFunil(ficha)) ficha = null;
+    if (ficha && !fichaDoFunil(ficha)) ficha = null;
     if (!ficha && l.phoneKey) {
       const desde = new Date(l.createdAt).getTime() - 86400_000;
-      ficha = clients.find((c) => chaveTelefone(c.phone) === l.phoneKey && entraNoFunil(c) && new Date(c.createdAt).getTime() >= desde) || null;
+      ficha = clients.find((c) => chaveTelefone(c.phone) === l.phoneKey && fichaDoFunil(c) && new Date(c.createdAt).getTime() >= desde) || null;
     }
     if (!ficha) continue;
     const dona = leadPorFicha.get(ficha.id);
@@ -11895,7 +11929,7 @@ async function sincronizarFunil() {
   /* 2. Fichas que passaram pela entrada e ainda não têm lead: as de antes do
         funil (carga inicial) e as criadas por caminho sem gancho. */
   for (const c of clients) {
-    if (leadPorFicha.has(c.id) || !entraNoFunil(c)) continue;
+    if (leadPorFicha.has(c.id) || !fichaDoFunil(c)) continue;
     const l = await prisma.lead.create({
       data: {
         nome: c.name.slice(0, 120), phone: telefoneDaLead(c.phone), phoneKey: chaveTelefone(c.phone) || null,
@@ -11920,9 +11954,15 @@ async function sincronizarFunil() {
     if (!reservasPorNome.has(r.clientName)) reservasPorNome.set(r.clientName, []);
     reservasPorNome.get(r.clientName).push(r);
   }
-  for (const l of leads) {
+  for (let l of leads) {
     if (removidas.has(l.id)) continue;
     const ficha = l.clientId ? fichaPorId.get(l.clientId) || null : null;
+    // Lead que já estava ligada a essa ficha sai das contas, com o motivo à vista.
+    const outra = ficha && !l.perdidaAt && !virouAluna(ficha) ? jaAlunaEm(ficha) : null;
+    if (outra) {
+      l = await prisma.lead.update({ where: { id: l.id }, data: { perdidaAt: new Date(), motivoPerda: "ja_aluna" } });
+      await eventoLead(l.id, "sistema", `🎓 Já é aluna em ${outra.unit}: saiu das contas do funil.`);
+    }
     await atualizarLead(l, {
       ficha,
       reservas: ficha ? (reservasPorNome.get(ficha.name) || []).filter(b =>
@@ -11959,7 +11999,7 @@ async function registrarLeadDoWhatsApp(msg) {
         if (!lead.origemDetalhe && anuncio.detalhe) patch.origemDetalhe = anuncio.detalhe;
         if (!lead.utm) patch.utm = utmParaGravar(anuncio.utm);
       }
-      const reabre = !!lead.perdidaAt && lead.motivoPerda !== "nao_lead" && lead.etapa !== "matriculada";
+      const reabre = !!lead.perdidaAt && !FORA_DAS_CONTAS.includes(lead.motivoPerda) && lead.etapa !== "matriculada";
       if (reabre) { patch.perdidaAt = null; patch.motivoPerda = null; }
       if (Object.keys(patch).length) await prisma.lead.update({ where: { id: lead.id }, data: patch });
       if (reabre) {

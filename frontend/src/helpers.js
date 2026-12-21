@@ -276,6 +276,33 @@ export function aulaAvulsaDe(data, c) {
   return { tem: avulsas.length > 0, paga: avulsas.some((b) => b.paid), avulsas };
 }
 
+/* JÁ É ALUNA EM OUTRA UNIDADE: a mesma pessoa pode ter uma ficha por unidade.
+   A mensalista de Ipatinga que marca uma aula em Timóteo ganha lá uma ficha
+   com cara de 1ª aula, e aparecia como lead e aluna nova (Júnia, 12/2026).
+   Devolve a ficha mais antiga, de outra unidade, em que ela já fechou o plano;
+   ou null. Mesma regra de alunaEmOutraUnidade em backend/src/funil.js. */
+const chaveFone = (n) => {
+  let d = String(n || "").replace(/\D/g, "");
+  if (d.startsWith("55") && d.length >= 12) d = d.slice(2);
+  return d.length >= 10 ? d.slice(0, 2) + d.slice(-8) : "";
+};
+const nomeSemAcento = (s) => String(s || "").trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+export function alunaEmOutraUnidade(data, c) {
+  if (!c) return null;
+  const cpf = String(c.cpf || "").replace(/\D/g, "");
+  const tel = chaveFone(c.phone);
+  const nome = nomeSemAcento(c.name);
+  return (data?.clients || []).find((o) => {
+    if (o.id === c.id || !o.unit || o.unit === c.unit) return false;
+    if (o.createdAt && c.createdAt ? new Date(o.createdAt) > new Date(c.createdAt) : o.id > c.id) return false;
+    if (o.status === "cancelado" || o.status === "inativo") return false;
+    if (!(o.plan === "mensalista" || o.matriculaStatus === "paga" || o.matriculaStatus === "convertida")) return false;
+    const cpfO = String(o.cpf || "").replace(/\D/g, "");
+    if (cpf.length === 11 && cpfO.length === 11) return cpf === cpfO;
+    return !!tel && chaveFone(o.phone) === tel && nomeSemAcento(o.name) === nome;
+  }) || null;
+}
+
 /* LEAD 1ª AULA (Vitor, 08/10/2026): quem fez — ou reservou — a aula avulsa e
    ainda NÃO fechou o plano não é aluna. Fica na aba "Leads 1ª aula", paga ou
    não, com o selo de pagamento à vista. Vira aluna quando a matrícula é paga.
@@ -285,6 +312,7 @@ export function ehLeadPrimeiraAula(data, c) {
   if (c.status === "cancelado" || c.status === "inativo") return false;
   if (c.plan === "mensalista" || c.matriculaStatus === "paga" || c.matriculaStatus === "convertida") return false;
   if (!(c.trialDate || c.firstClass || c.status === "lead")) return false;
+  if (alunaEmOutraUnidade(data, c)) return false;
   return aulaAvulsaDe(data, c).tem;
 }
 
@@ -305,6 +333,8 @@ export function aulasSemPlano(data, c, desde, ate) {
 
 export function classifyClient(data, c) {
   if (c.status === "cancelado" || c.status === "inativo") return "ex-aluno";
+  // Já é aluna em outra unidade: esta ficha é dela como aluna, não lead nem novata.
+  if (alunaEmOutraUnidade(data, c)) return "cliente";
   // "novato" = aba "Leads 1ª aula" (a chave ficou a mesma para não quebrar os atalhos)
   if (ehLeadPrimeiraAula(data, c)) return "novato";
 

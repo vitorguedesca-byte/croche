@@ -65,9 +65,12 @@ const MOTIVOS = [
   { value: "sem_resposta", label: "Parou de responder", icon: "🔕" },
   { value: "outra_escola", label: "Foi para outra escola", icon: "🏫" },
   { value: "nao_lead", label: "Não era lead (engano/spam)", icon: "🚫", hint: "Sai das contas do relatório" },
+  { value: "ja_aluna", label: "Já é aluna em outra unidade", icon: "🎓", hint: "Sai das contas do relatório" },
   { value: "outro", label: "Outro motivo", icon: "✳️" },
 ];
 const MOTIVO = Object.fromEntries(MOTIVOS.map((m) => [m.value, m]));
+// Não eram interessadas novas: ficam fora de todas as contas do relatório.
+const foraDasContas = (l) => l.motivoPerda === "nao_lead" || l.motivoPerda === "ja_aluna";
 
 /* ----------------- datas ----------------- */
 // Dia de Brasília de um createdAt (UTC). slice(0, 10) erra das 21h à meia-noite.
@@ -670,7 +673,7 @@ function Relatorio({ leads, units }) {
   const [de, ate] = intervalo(tipo, refDia);
   const noPeriodo = (d) => d && d >= de && d <= ate;
   // "não era lead" não é interessada: fica fora de todas as contas
-  const validas = leads.filter((l) => l.motivoPerda !== "nao_lead");
+  const validas = leads.filter((l) => !foraDasContas(l));
   const coorte = validas.filter((l) => noPeriodo(diaDe(l.createdAt)));
 
   const degraus = [
@@ -830,10 +833,10 @@ export default function Funil({ params }) {
   const abertas = todas.filter((l) => ABERTAS.includes(l.etapa));
   const retornosHoje = abertas.filter((l) => l.proximoContato && l.proximoContato <= hoje);
   const semRetorno = abertas.filter((l) => !l.proximoContato).length;
-  const novas7 = todas.filter((l) => diasDesde(l.createdAt) <= 7 && l.motivoPerda !== "nao_lead").length;
+  const novas7 = todas.filter((l) => diasDesde(l.createdAt) <= 7 && !foraDasContas(l)).length;
   const comp = hoje.slice(0, 7);
   const matriculasMes = todas.filter((l) => (l.ganhaAt || "").startsWith(comp)).length;
-  const coorte90 = todas.filter((l) => diaDe(l.createdAt) >= addDays(hoje, -90) && l.motivoPerda !== "nao_lead");
+  const coorte90 = todas.filter((l) => diaDe(l.createdAt) >= addDays(hoje, -90) && !foraDasContas(l));
   const conv90 = pct(coorte90.filter((l) => l.ganhaAt).length, coorte90.length);
   const perdidas = todas.filter((l) => l.etapa === "perdida");
 

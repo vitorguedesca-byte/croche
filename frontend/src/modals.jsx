@@ -13,7 +13,7 @@ import {
   UNITS, PROFS, TAG_OPTIONS, VALOR_PADRAO, CAPACITY_PADRAO, STATUS, BOOKING_KINDS,
   unitColor, unitSoft, todayISO, fmtDate, fmtDateLong, money, waLink, capitalize, faixaHorario, hhmm,
   slotById, slotBookings, slotBookingsAll, slotCapacity, slotWaitlist, clientAttendance, nomeCurto, irmasNaAgenda,
-  marcadoresDoAluno, contemBusca, ehLeadPrimeiraAula, aulaAvulsaDe,
+  marcadoresDoAluno, contemBusca, ehLeadPrimeiraAula, aulaAvulsaDe, alunaEmOutraUnidade,
   bookingKind, bookingKindDe, feriadoDe, feriadoBaseDe, MARCAS_MATRICULA, ehPagamentoDeMatricula, situacaoMensalidade, clientOfBooking, bookingBelongsToClient,
   competenciasDoAluno, compLabel, mensalidadeDe, matriculaISO,
   compAtual, addComp, precoDaComp, mensalidadeDaComp,
@@ -2569,7 +2569,9 @@ export function ClientProfile({ client, initialTab }) {
               : c.status === "lead" && hasPaid
               ? <span className="badge b-ok" style={{ background: "rgba(34,197,94,0.12)", color: "#15803d", border: "1px solid rgba(34,197,94,0.3)" }}>✓ Pagamento confirmado</span>
               : <span className="badge b-ok">Ativa</span>}
-            {c.firstClass ? <span className="badge b-terra">✨ Novo(a)</span> : null}
+            {alunaEmOutraUnidade(data, c)
+              ? <span className="badge b-info" title="Mesma pessoa, com plano fechado em outra unidade">🎓 Aluna em {alunaEmOutraUnidade(data, c).unit}</span>
+              : c.firstClass ? <span className="badge b-terra">✨ Novo(a)</span> : null}
             {/* Ficha nascida na conversa do WhatsApp: os dados foram digitados
                 pela própria aluna, sem revisão de ninguém da escola. */}
             {c.origem === "whatsapp" ? <span className="badge b-info" title="Cadastro feito pela própria aluna na conversa do WhatsApp">💬 Cadastro via WhatsApp</span> : null}
