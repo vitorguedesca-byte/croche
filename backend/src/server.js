@@ -11960,7 +11960,7 @@ async function sincronizarFunil() {
     // Lead que já estava ligada a essa ficha sai das contas, com o motivo à vista.
     const outra = ficha && !l.perdidaAt && !virouAluna(ficha) ? jaAlunaEm(ficha) : null;
     if (outra) {
-      l = await prisma.lead.update({ where: { id: l.id }, data: { perdidaAt: new Date(), motivoPerda: "ja_aluna" } });
+      l = await prisma.lead.update({ where: { id: l.id }, data: { perdidaAt: hoje, motivoPerda: "ja_aluna" } });
       await eventoLead(l.id, "sistema", `🎓 Já é aluna em ${outra.unit}: saiu das contas do funil.`);
     }
     await atualizarLead(l, {
