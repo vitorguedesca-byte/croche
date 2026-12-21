@@ -14,7 +14,7 @@ import { criarPush } from "./push.js";
 import { criarChaves } from "./chaves.js";
 import { relatorioMensal } from "./relatorioMensal.js";
 import { criarOfertasDeVaga } from "./ofertasDeVaga.js";
-import { createEnrollment, findEnrollment, checkEnrollmentChange, withEnrollment, portalEnrollments, selectPortalEnrollment, mensalistaEmOutraFicha } from "./clientEnrollment.js";
+import { createEnrollment, findEnrollment, checkEnrollmentChange, withEnrollment, portalEnrollments, selectPortalEnrollment, mensalistaEmOutraFicha, fichasEmOutraUnidade, beneficiosParaAvisar } from "./clientEnrollment.js";
 import { parabensDoDia } from "./aniversarios.js";
 import { bindPortalBookingScope, bookingWhere, clientForPanelBooking, ownsPortalBooking, resolveBookingClient } from "./portalBookingScope.js";
 import { waWebhookJson } from "./waWebhookAuth.js";
@@ -6635,6 +6635,23 @@ setTimeout(dispararAniversarios, 60_000);
 // A sessão identifica a aluna; CPF/telefone/id na URL são somente aliases.
 const safeClient = (c) => { const { pin, ...rest } = c; return { ...rest, tags: parseTags(c.tags), hasPin: !!pin }; };
 
+/* Quem tem ficha em duas unidades só vê, em cada uma, o que é daquela ficha.
+   Os créditos, a aula extra paga e o presente da outra unidade pareciam ter
+   sumido, e a aluna pagava outra aula (Júnia, 12/2026). A regra continua: cada
+   um se marca na unidade onde nasceu. O portal só avisa e leva para lá. */
+async function beneficiosEmOutrasFichas(client, fichas, hoje) {
+  const outras = fichasEmOutraUnidade(fichas, client).filter((c) => clientPodeAcessarPortal(c).ok);
+  const lista = await Promise.all(outras.map(async (c) => {
+    const [repo, extra, presentes] = await Promise.all([
+      resumoReposicao(c),
+      passeExtraDisponivel(c.id),
+      presentesDisponiveis(c.id, hoje),
+    ]);
+    return { unit: c.unit, creditos: repo.elegivel ? repo.saldo : 0, extra: extra ? 1 : 0, presentes: presentes.length };
+  }));
+  return beneficiosParaAvisar(lista);
+}
+
 // Dados do aluno: cadastro, aulas e horários disponíveis para marcar
 app.get("/api/portal/:key", wrap(async (req, res) => {
   const client = req.portalClient;
@@ -6666,8 +6683,10 @@ app.get("/api/portal/:key", wrap(async (req, res) => {
   const ciclosEscala = cobrancaEscala ? resumoCiclosEscala(client, t, cobrancaEscala, bookings) : [];
   const extra = (await passeExtraDisponivel(client.id)) || (await passeExtraPendente(client.id));
   const presentes = await presentesDisponiveis(client.id, t);
+  const fichas = await portalEnrollments(prisma, client.cpf);
   // Já é mensalista em outra unidade: a ficha daqui não é convidada a se matricular de novo
-  const mensalistaEm = client.plan === "mensalista" ? null : mensalistaEmOutraFicha(await portalEnrollments(prisma, client.cpf), client);
+  const mensalistaEm = client.plan === "mensalista" ? null : mensalistaEmOutraFicha(fichas, client);
+  const emOutraUnidade = await beneficiosEmOutrasFichas(client, fichas, t);
   const ofertas = await ofertasVaga.ofertasDaAluna(client.id, available.filter(slot => !bookings.some(b => b.slotId === slot.id && b.status !== "cancelada")));
   res.json({
     client: safeClient(client),
@@ -6684,6 +6703,8 @@ app.get("/api/portal/:key", wrap(async (req, res) => {
     },
     // nome da unidade em que ela já é mensalista (outra ficha), ou null
     mensalistaEm,
+    // [{ unit, creditos, extra, presentes }]: o que ela tem para marcar nas outras fichas
+    emOutraUnidade,
     // Aula extra comprada: null, ou { status, valor, pixCode, ... }
     extra: extra ? resumoPasse(extra) : null,
     valorAulaExtra: SETTINGS.valorAvulsa,

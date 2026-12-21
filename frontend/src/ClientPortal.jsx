@@ -562,7 +562,32 @@ export default function ClientPortal({ onBack, fromSite, kiosk, onSairKiosk }) {
     />
   );
 
+  /* Créditos, aula extra paga e presente das outras fichas dela (mesmo CPF,
+     outra unidade). Só se marcam nos horários de lá, então o aviso leva direto
+     para a entrada daquela unidade, em vez de parecer que sumiram. */
+  const entrarNaUnidade = (unit) => {
+    const cpf = (input || cliente.cpf || "").replace(/\D/g, "");
+    disconnect(true);
+    checkCpf(cpf, unit);
+  };
+  const avisoOutraUnidade = (data.emOutraUnidade || []).map((b) => {
+    const itens = [
+      b.creditos ? `${b.creditos} ${b.creditos === 1 ? "crédito" : "créditos"} de reposição` : null,
+      b.extra ? "1 aula extra paga" : null,
+      b.presentes ? `${b.presentes} ${b.presentes === 1 ? "aula" : "aulas"} de presente` : null,
+    ].filter(Boolean);
+    const texto = itens.length > 1 ? `${itens.slice(0, -1).join(", ")} e ${itens[itens.length - 1]}` : itens[0];
+    return (
+      <section className="op-panel op-beneficio" key={b.unit}>
+        <h2>Você tem aulas para marcar em {b.unit}</h2>
+        <p>Na sua ficha de {b.unit} há {texto}. Só dá para marcar nos horários de {b.unit}.</p>
+        <div><button className="btn" disabled={busy || loading} onClick={() => entrarNaUnidade(b.unit)}>Entrar em {b.unit}</button></div>
+      </section>
+    );
+  });
+
   const creditosAgenda = (<>
+    {avisoOutraUnidade}
     {/* Presente da escola: vem antes de tudo que custa alguma coisa */}
     {data.presentes && cliente.status !== "cancelado" && (
       <PresenteCard presentes={data.presentes} onEscolherHorario={() => irParaAgenda("presente")} />
@@ -747,6 +772,7 @@ export default function ClientPortal({ onBack, fromSite, kiosk, onSairKiosk }) {
           <ProximaAulaInicio booking={proximaAula} duracao={meta.duracaoAulaMin} dias={proximaAula ? diasEntre(t, proximaAula.date) : null}
             onAgenda={() => trocarSecao("agenda")} onPagar={() => openPay(proximaAula)} />
           {ofertasVaga}
+          {avisoOutraUnidade}
           {faturaEmAberto && diasEntre(t, faturaEmAberto.dueDate) <= 7 && (
             <MensalidadeInicio invoice={faturaEmAberto} atrasada={faturaEmAberto.dueDate < t} onAbrir={() => trocarSecao("mensalidade")} />
           )}

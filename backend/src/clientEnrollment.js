@@ -56,6 +56,18 @@ export function mensalistaEmOutraFicha(fichas, client) {
   return outra ? outra.unit || "outra unidade" : null;
 }
 
+/* As outras fichas da aluna (mesmo CPF) em OUTRA unidade. Crédito de
+   reposição, aula extra paga e aula de presente só se marcam na unidade da
+   ficha onde nasceram; o portal usa esta lista para avisar o que ela tem lá. */
+export function fichasEmOutraUnidade(fichas, client) {
+  return (fichas || []).filter((c) => c.id !== client?.id && c.unit && c.unit !== client?.unit);
+}
+
+/* Só entra no aviso a unidade em que sobrou alguma coisa para marcar. */
+export function beneficiosParaAvisar(lista) {
+  return (lista || []).filter((b) => b.creditos > 0 || b.extra > 0 || b.presentes > 0);
+}
+
 export function selectPortalEnrollment(clients, unit) {
   if (unit) return clients.find(client => client.unit === unit) || null;
   if (new Set(clients.map(client => client.unit)).size > 1) {
