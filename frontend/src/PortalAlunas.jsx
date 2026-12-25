@@ -1,6 +1,6 @@
 import { WaIcon } from "./icons.jsx";
 import PwaControls from "./PwaControls.jsx";
-import { Evolucao } from "./RotinasPortal.jsx";
+import { MeusDados } from "./MeusDados.jsx";
 import { PesquisaAluna } from "./Satisfacao.jsx";
 import { Chaves } from "./Chaves.jsx";
 import { AvatarPerfil, EditarFotoPerfil } from "./FotoPerfil.jsx";
@@ -49,7 +49,7 @@ export function MensalidadeInicio({ invoice, atrasada, onAbrir }) {
   </button>;
 }
 
-export function PerfilAluna({ ativo, cliente, portalKey, foto, urlFoto, onEditarFoto, suporteHref, onAtualizar, onSair, onTrocarUnidade, atualizando }) {
+export function PerfilAluna({ cliente, portalKey, foto, urlFoto, onEditarFoto, suporteHref, onAtualizar, onDadosSalvos, onSair, onTrocarUnidade, atualizando }) {
   const plano = cliente.plan === "mensalista"
     ? (cliente.mensalistaTipo === "escala" ? "Mensalista por escala" : "Mensalista de horário fixo")
     : "Aulas avulsas";
@@ -65,7 +65,7 @@ export function PerfilAluna({ ativo, cliente, portalKey, foto, urlFoto, onEditar
       <p>Sua foto aparece aqui e na agenda das instrutoras.</p>
       <EditarFotoPerfil url={urlFoto} foto={foto} onMudou={onEditarFoto} />
     </section>
-    {ativo && <Evolucao portalKey={portalKey} key={portalKey} />}
+    <MeusDados cliente={cliente} portalKey={portalKey} onSalvo={onDadosSalvos} />
     <PesquisaAluna portalKey={portalKey} />
     <Chaves portalKey={portalKey} />
     <section className="portal-painel alunas-perfil-acoes" aria-labelledby="aluna-preferencias">

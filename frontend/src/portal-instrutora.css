@@ -122,3 +122,11 @@
 @media (min-width: 600px) {
   .instrutora-filtros-principais { grid-template-columns: minmax(0, 16rem) auto; justify-content: space-between; align-items: end; }
 }
+.ponto { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem .75rem; padding: .65rem .75rem; border-radius: .7rem; background: #f1f2ec; color: #474d43; font-size: .86rem; }
+.ponto[data-estado="aberto"] { background: #f8ecdc; color: #6b3f24; }
+.ponto[data-estado="feito"] { background: #e1eddd; color: #235235; }
+.ponto[data-estado="encerrado"], .ponto[data-estado="cedo"] { padding: 0; background: none; color: var(--muted); }
+.instrutora-ponto-aberto { display: grid; gap: .5rem; margin-block-end: .75rem; }
+.instrutora-ponto-aberto strong { color: var(--instrutora-tinta); }
+.instrutora-ponto-aberto > div { display: flex; flex-wrap: wrap; gap: .5rem; }
+.ponto .op-message { flex-basis: 100%; margin: 0; }

@@ -1,0 +1,23 @@
+.comp-abas { border: 0; padding: 0; }
+.comp-cartoes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(13.5rem, 100%), 1fr)); gap: .7rem; list-style: none; margin: 0; padding: 0; }
+.comp-cartoes > li { display: grid; gap: .2rem; align-content: start; padding: .9rem; border-radius: .8rem; background: var(--finance-soft); min-inline-size: 0; }
+.comp-cartoes h3 { font: inherit; font-size: .84rem; font-weight: 650; color: var(--finance-muted); }
+.comp-valor { font-size: 1.35rem; color: var(--finance-ink); overflow-wrap: anywhere; }
+.comp-cartoes small, .comp-linha small, .finance-report-list strong small { color: var(--finance-muted); font-size: .78rem; font-weight: 500; }
+.comp-variacao { font-size: .85rem; font-weight: 650; color: var(--finance-muted); }
+.comp-variacao[data-tom="bom"] { color: #1d6340; }
+.comp-variacao[data-tom="ruim"] { color: #9a3b22; }
+.comp-previsto { display: grid; gap: .15rem; margin-block-start: .5rem; padding-block-start: .55rem; border-block-start: 1px solid var(--finance-border); font-size: .84rem; }
+.comp-previsto b { white-space: nowrap; }
+/* Par conferido para daltonismo e contraste. O verde e o terracota da visão
+   geral ficam parecidos demais para quem tem protanopia. */
+.finance-page .comp-grafico { --finance-entry: #0f7a55; --finance-out: #c77f3a; }
+.finance-page .comp-grafico [data-serie="previsto"] { --finance-serie: #b9b3a5; }
+.comp-barra { display: flex; flex-direction: column; justify-content: flex-end; gap: 2px; block-size: 100%; inline-size: min(43%, 1.2rem); min-inline-size: 0; }
+.comp-barra > span { flex: none; background: var(--finance-serie); }
+.comp-barra > span:first-child { border-radius: .22rem .22rem 0 0; }
+.comp-barra > [data-previsto] { opacity: .42; }
+.finance-page .finance-report-list .comp-linha { grid-template-columns: repeat(auto-fit, minmax(min(8.5rem, 100%), 1fr)); }
+@media (max-width: 460px) {
+  .finance-page .finance-report-list .comp-linha { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

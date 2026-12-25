@@ -163,8 +163,8 @@ export function CartaoBeneficios({ portalKey, titular }) {
         </span>
         <Arte url={url + "/arte"} titulo="" className="pt-fidelity-preview-art" silenciosa />
         <span className="pt-fidelity-expand" aria-hidden="true" />
+        {titular && <NomeTitular nome={titular} id={titularId} />}
       </span>
-      {titular && <NomeTitular nome={titular} id={titularId} />}
     </button>
     <dialog ref={janela} id={painelId} className="pt-fidelity-dialog" aria-labelledby={tituloId} onClose={() => { if (!janela.current?.open) setAberto(false); }}>
       <header className="pt-fidelity-bar">
@@ -194,8 +194,10 @@ function CartaoAoVivo({ url }) {
     {!carregando && data?.ativo && !valido && <p role="status">Consulta vencida. Atualize a validade para apresentar o cartão.</p>}
     {valido && <div className="op-cartao-ao-vivo">
       <div className="pt-fidelity-pass">
-        {data.clube.mime ? <Arte url={url + "/arte"} titulo={data.clube.titulo} /> : <h3>{data.clube.titulo}</h3>}
-        <NomeTitular nome={data.titular} />
+        <div className="pt-fidelity-face">
+          {data.clube.mime ? <Arte url={url + "/arte"} titulo={data.clube.titulo} /> : <h3>{data.clube.titulo}</h3>}
+          <NomeTitular nome={data.titular} />
+        </div>
         <div className="pt-fidelity-status" aria-live="polite">
           <p className="op-validade"><strong>Válido em {validade}</strong></p>
           <small>Consulta em {agoraFmt(data.conferidoEm)}</small>

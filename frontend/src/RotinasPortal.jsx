@@ -39,9 +39,8 @@ export function Frequencia({ bookings }) {
   </section>;
 }
 
-export function Evolucao({ portalKey, bookingId }) {
-  const projeto = !bookingId;
-  const base = (projeto ? "/api/portal/" + encodeURIComponent(portalKey) : "/api/agenda/alunas/" + bookingId) + "/evolucao";
+export function Evolucao({ bookingId }) {
+  const base = "/api/agenda/alunas/" + bookingId + "/evolucao";
   const { data, erro, recarregar } = useDadosOperacao(base);
   const { busy, executar, mensagem } = useOperacao(recarregar);
   const [edicao, editar] = useState(null);
@@ -49,17 +48,17 @@ export function Evolucao({ portalKey, bookingId }) {
   const salvar = async e => {
     const dados = campos(e);
     if (await executar(e, () => api.operacao(edicao.id ? "PUT" : "POST", edicao.id ? base + "/" + edicao.id : base, dados),
-      projeto ? "Projeto salvo." : "Observação salva.")) editar(null);
+      "Observação salva.")) editar(null);
   };
   return <section className="rt-card">
-    <div className="rt-linha"><h2>{projeto ? "Meus projetos" : "Evolução no crochê"}</h2>{data?.nivel && <strong>{data.nivel}</strong>}</div>
-    <p>{projeto ? "Registre as peças que concluiu. Suas instrutoras poderão acompanhar os projetos pela agenda." : "Só você vê as suas observações. Os projetos são registrados pela aluna."}</p>
+    <div className="rt-linha"><h2>Evolução no crochê</h2>{data?.nivel && <strong>{data.nivel}</strong>}</div>
+    <p>Só você vê as suas observações.</p>
     {erro && <p role="alert">{erro} <button type="button" onClick={recarregar}>Tentar novamente</button></p>}
     {mensagem}
-    {data && !edicao && <button type="button" className="rt-btn" disabled={busy} onClick={() => { confirmar(null); editar({}); }}>{projeto ? "Registrar projeto" : "Nova observação"}</button>}
+    {data && !edicao && <button type="button" className="rt-btn" disabled={busy} onClick={() => { confirmar(null); editar({}); }}>Nova observação</button>}
     {edicao && <form className="rt-form" onSubmit={salvar} key={edicao.id || "novo"}>
-      <label>{projeto ? "Nome da peça" : "Título"}<input name="titulo" required maxLength={100} defaultValue={edicao.titulo} /></label>
-      <label>{projeto ? "Conclusão" : "Data"}<input name="dia" type="date" required defaultValue={edicao.dia || todayISO()} max={todayISO()} /></label>
+      <label>Título<input name="titulo" required maxLength={100} defaultValue={edicao.titulo} /></label>
+      <label>Data<input name="dia" type="date" required defaultValue={edicao.dia || todayISO()} max={todayISO()} /></label>
       <label>Detalhes<textarea name="detalhe" maxLength={600} defaultValue={edicao.detalhe} rows={3} /></label>
       <div className="rt-linha"><button className="rt-btn" disabled={busy}>Salvar</button>
         <button type="button" className="rt-link" disabled={busy} onClick={() => editar(null)}>Cancelar</button></div>
@@ -67,7 +66,7 @@ export function Evolucao({ portalKey, bookingId }) {
     {data?.registros.map(r => <article className="rt-item" key={r.id}>
       <small>{r.tipo === "projeto" ? "Projeto concluído" : "Observação privada"} · {dataBR(r.dia)}</small>
       <h3>{r.titulo}</h3>{r.detalhe && <p>{r.detalhe}</p>}
-      {!edicao && (projeto ? r.tipo === "projeto" : r.tipo === "observacao") &&
+      {!edicao && r.tipo === "observacao" &&
         <div className="rt-linha">
           {excluir === r.id ? <>
             <button type="button" className="rt-link rt-alerta" disabled={busy} onClick={async () => {

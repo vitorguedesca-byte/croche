@@ -1,0 +1,28 @@
+.termos-caixa { display: flex; align-items: flex-start; gap: .65rem; margin-block: 1rem .4rem; text-align: start; line-height: 1.45; }
+.termos-caixa input { inline-size: 1.4rem; block-size: 1.4rem; margin: .05rem 0 0; flex: none; accent-color: var(--green-deep); }
+.termos-caixa a { color: var(--green-deep); font-weight: 700; text-decoration: underline; }
+.termos-portal { display: grid; gap: .85rem; max-inline-size: 34rem; margin: 2rem auto; }
+.termos-portal h1 { color: var(--green-deep); font-size: 1.5rem; }
+.termos-portal .termos-caixa { margin-block: .2rem; }
+.termos-links { display: flex; flex-wrap: wrap; gap: .55rem; }
+.termos-links .btn { flex: 1 1 13rem; justify-content: center; }
+.termos-portal .pt-btn { margin: 0; }
+
+.meus-dados { display: grid; gap: .8rem; }
+.meus-dados h2 { color: var(--green-deep); font-size: 1.25rem; }
+.meus-dados > p { color: var(--muted); font-size: .9rem; }
+.meus-dados dl { display: grid; gap: .55rem; margin: 0; }
+.meus-dados dl > div { display: grid; grid-template-columns: 8.5rem minmax(0, 1fr); gap: .6rem; }
+.meus-dados dt { color: var(--muted); font-size: .88rem; }
+.meus-dados dd { margin: 0; overflow-wrap: anywhere; font-weight: 600; }
+.meus-dados form { display: grid; gap: .75rem; }
+.meus-dados label { display: grid; gap: .3rem; font-weight: 650; font-size: .88rem; }
+.meus-dados input {
+  inline-size: 100%; min-inline-size: 0; min-block-size: var(--toque); padding: .5rem .7rem;
+  border: 1px solid var(--line); border-radius: .6rem; background: #fff; color: var(--ink); font: inherit; font-size: 1rem; font-weight: 500;
+}
+.meus-dados-acoes { display: flex; flex-wrap: wrap; gap: .55rem; }
+.meus-dados > .btn { justify-self: start; }
+@media (max-width: 420px) {
+  .meus-dados dl > div { grid-template-columns: minmax(0, 1fr); gap: .1rem; }
+}

@@ -79,6 +79,7 @@ model Client {
   madrinha  Madrinha?
   madrinhaEnvios MadrinhaEnvio[]
   fotoPerfil FotoPerfilAluna?
+  aceites    AceiteTermos[]
 
   @@index([cpf, unit])
 }
@@ -453,6 +454,27 @@ model AdminUser {
   lastLoginAt DateTime?
   createdAt DateTime @default(now())
   fotoPerfil FotoPerfilEquipe?
+  valorAulaCentavos Int? // o que a instrutora recebe por aula; null = a administração ainda não definiu
+}
+
+/* Aceite dos Termos de Uso e da Política de Privacidade. Uma linha por versão:
+   quando o texto muda, sobe a versão em termos.js e todas confirmam de novo.
+   Nome, CPF e IP são os do momento do aceite, para servir de comprovante mesmo
+   que a ficha mude depois. */
+model AceiteTermos {
+  id        Int      @id @default(autoincrement())
+  clientId  Int
+  client    Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  versao    String   @db.VarChar(20)
+  nome      String   @db.VarChar(191)
+  cpf       String?  @db.VarChar(14)
+  origem    String   @db.VarChar(20) // "site" | "portal" | "tablet"
+  ip        String?  @db.VarChar(64)
+  navegador String?  @db.VarChar(300)
+  aceitoEm  DateTime @default(now())
+
+  @@unique([clientId, versao])
+  @@index([versao])
 }
 
 model FotoPerfilAluna {
@@ -646,6 +668,9 @@ model AulaMinistrada {
   unidade       String                @db.VarChar(100)
   centavos      Int
   anotacao      String                @default("") @db.VarChar(250)
+  /* "ponto" = a própria instrutora marcou pela agenda, na janela do início da
+     aula; "admin" = lançada pela administração. centavos 0 = valor a definir. */
+  origem        String                @default("admin") @db.VarChar(10)
   registradoPor String                @db.VarChar(60)
   registradoEm  DateTime              @default(now())
   lancamentoId  Int?
@@ -654,6 +679,17 @@ model AulaMinistrada {
   @@unique([slotId, instrutoraId])
   @@index([instrutoraId, dia])
   @@index([dia])
+}
+
+/* Marca que o fechamento automático de uma competência já rodou para a
+   instrutora. Sem ela, cancelar o lançamento para corrigir uma aula faria o
+   sistema fechar tudo de novo minutos depois, antes da correção. */
+model FechamentoAutomatico {
+  competencia  String   @db.Char(7)
+  instrutoraId Int
+  criadoEm     DateTime @default(now())
+
+  @@id([competencia, instrutoraId])
 }
 
 model RevisaoRecebimentoInstrutora {

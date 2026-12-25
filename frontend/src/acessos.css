@@ -11,3 +11,4 @@
 [data-fqc-denied~="depoimentos:2"] [data-access="depoimentos:2"]{display:none!important}
 [data-fqc-denied~="configuracoes:2"] [data-access="configuracoes:2"]{display:none!important}
 .access-permission .badge{justify-self:start}
+.access-photo,.access-identity{display:flex;align-items:center;gap:.8rem;min-width:0}.access-identity{align-items:flex-start}.access-identity>div{min-width:0}.access-form .access-photo label{display:inline-flex;font-size:inherit}.access-form .access-photo input[type=file]{padding:0;border:0}

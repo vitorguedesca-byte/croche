@@ -74,3 +74,22 @@ export function titulosEmAberto({ lancamentos, faturas }) {
   }
   return titulos.sort((a, b) => a.vencimento.localeCompare(b.vencimento));
 }
+
+/* Saldo dia a dia da previsão. O que venceu e a escola ainda deve sai hoje; o
+   resto entra conforme o que ela escolheu contar. */
+export function comporPrevisao(previsao, { atrasados, semConta, estimadas }) {
+  const inicial = previsao.inicial + (semConta ? previsao.semConta : 0);
+  let saldo = inicial;
+  const linhas = previsao.linhas.map((l, i) => {
+    const entradas = l.entradas + (estimadas ? l.estimadas : 0) + (i === 0 && atrasados ? previsao.atrasos.receber : 0);
+    const saidas = l.saidas + (i === 0 ? previsao.atrasos.pagar : 0);
+    saldo += entradas + l.abertura - saidas;
+    return { dia: l.dia, entradas, saidas, abertura: l.abertura, saldo };
+  });
+  return { inicial, linhas };
+}
+
+// Variação em relação ao período de comparação. Sem base não existe percentual.
+export function variacao(atual, base) {
+  return { valor: atual - base, percentual: base ? (atual - base) / Math.abs(base) : null };
+}

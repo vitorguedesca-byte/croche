@@ -9,7 +9,7 @@ export const MODULES = [
   { key: "relatorios", label: "Relatórios (inclui valores financeiros)", readOnly: true },
   { key: "campanhas", label: "Campanhas e códigos" },
   { key: "depoimentos", label: "Depoimentos" },
-  { key: "configuracoes", label: "Configurações e feriados" },
+  { key: "configuracoes", label: "Feriados e recessos (pela agenda)" },
 ];
 export const FULL_ACCESS = Object.fromEntries(MODULES.map(m => [m.key, 2]));
 export const BUILTIN_PROFILES = [
@@ -58,10 +58,14 @@ export function requirement(method, path) {
   if (path.startsWith("/api/wa/")) return [["whatsapp", level]];
   if (path.startsWith("/api/funil")) return [["funil", level]];
   if (/^\/api\/vouchers(\/|$)/.test(path) || /^\/api\/clients\/\d+\/voucher(\/previa)?$/.test(path)) return [["campanhas", level]];
-  if (/^\/api\/(settings|feriados)(\/|-|$)/.test(path)) return [["configuracoes", level]];
+  /* Preços, chave Pix, unidades e horários são só do Admin: a tela de
+     Configurações não aparece nem responde para instrutoras e equipe. O módulo
+     "configuracoes" governa apenas os feriados, que se marcam na agenda. */
+  if (/^\/api\/settings(\/|$)/.test(path)) return [["admin", 2]];
+  if (/^\/api\/feriados(\/|-|$)/.test(path)) return [["configuracoes", level]];
   if (path.startsWith("/api/testimonials")) return [["depoimentos", level]];
   if (/^\/api\/(slots|bookings|agenda|waitlist)(\/|$)/.test(path) || /^\/api\/clients\/\d+\/(batch-book|batch-unbook|makeup-book|extra-book|presente-book)$/.test(path)) return [["agenda", level]];
-  if (/^\/api\/(clients|presentes|makeup|madrinhas)(\/|$)/.test(path)) return [["alunos", level]];
+  if (/^\/api\/(clients|presentes|makeup|madrinhas|termos)(\/|$)/.test(path)) return [["alunos", level]];
   return [["admin", 2]]; // rotas novas exigem Admin até terem classificação explícita
 }
 export function allowed(user, method, path) {
@@ -73,7 +77,8 @@ export function allowed(user, method, path) {
   if (method === "GET" && /^\/api\/aulas-ministradas\/pagamentos\/\d+\/comprovante$/.test(path)) {
     return user.role === "instrutora" && user.active !== false;
   }
-  if ((path === "/api/aulas-ministradas" && method === "GET") || (path === "/api/aulas-ministradas/revisoes" && method === "POST")) {
+  // Ponto, extrato e pedidos de revisão são da própria instrutora.
+  if (method === "GET" && /^\/api\/aulas-ministradas(\/ponto)?$/.test(path) || method === "POST" && /^\/api\/aulas-ministradas\/(ponto|revisoes)$/.test(path)) {
     return user.role === "instrutora" && user.active !== false;
   }
   if (path.startsWith("/api/relatorios/alunos-leads")) {
@@ -81,6 +86,11 @@ export function allowed(user, method, path) {
   }
   return requirement(method, path).every(([module, level]) => module !== "admin" && can(user, module, level));
 }
+
+// O que a agenda da instrutora precisa das Configurações. Preços, Pix e regras
+// de cobrança não saem do servidor para ela.
+const META_AGENDA = ["units", "profs", "duracaoAulaMin", "capacidadePadrao", "horarioFunc", "horarioUnidades",
+  "feriados", "feriadosPorUnidade", "feriadosBasePorUnidade", "aberturasFeriado"];
 
 // /state alimenta várias telas. Não basta esconder o item do menu.
 export function filterState(state, user) {
@@ -91,6 +101,7 @@ export function filterState(state, user) {
   const schedule = can(user, "agenda") || can(user, "dashboard") || students;
   return {
     ...state,
+    ...(user.role === "instrutora" ? { meta: Object.fromEntries(META_AGENDA.filter(k => k in state.meta).map(k => [k, state.meta[k]])) } : {}),
     clients: students ? state.clients.map(({ monthlyValue, matriculaAt, matriculaRefundAt, ...c }) => finance ? { ...c, monthlyValue, matriculaAt, matriculaRefundAt } : c) : contacts ? state.clients.map(({ id, name, phone, unit, plan, status, firstClass, weeklyFreq, mensalistaTipo, tags }) => ({ id, name, phone, unit, plan, status, firstClass, weeklyFreq, mensalistaTipo, tags })) : schedule ? state.clients.map(({ id, name, plan, status, firstClass, weeklyFreq, mensalistaTipo }) => ({ id, name, plan, status, firstClass, weeklyFreq, mensalistaTipo, tags: [] })) : [],
     slots: schedule ? state.slots.map(s => ({ ...s, waitlist: can(user, "agenda", 2) ? s.waitlist : [] })) : [],
     bookings: schedule ? state.bookings.map(b => {

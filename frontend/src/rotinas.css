@@ -33,3 +33,21 @@
  .rt-curva {padding:10px}
 }
 @media print {.rt-numeros,.rt-curva,.rt-item {break-inside:avoid}.previsao-caixa button{display:none}}
+.previsao-caixa h3 {font-size:1.02rem;color:#20593d;margin:14px 0 0}
+.previsao-conta {margin:0;display:grid}
+.previsao-conta>div {display:flex;justify-content:space-between;align-items:baseline;gap:16px;padding:8px 0;border-top:1px solid #e8e2d5}
+.previsao-conta>div:first-child {border-top:0}
+.previsao-conta dt small {display:block;color:#635c50;font-size:.8rem}
+.previsao-conta dd {margin:0;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
+.previsao-conta .previsao-total {border-top:2px solid #b9c7b4;font-weight:700}
+.previsao-conta .previsao-total dd {font-weight:800;font-size:1.1rem}
+.previsao-grafico {position:relative;margin:12px 0;touch-action:pan-y;cursor:crosshair;border-radius:6px}
+.rt-curva .previsao-grafico svg {margin:0}
+.previsao-ponto {position:absolute;width:10px;height:10px;border-radius:50%;background:#246945;box-shadow:0 0 0 2px #faf6ee;transform:translate(-50%,-50%);pointer-events:none}
+.previsao-zero {position:absolute;left:0;transform:translateY(-100%);font-size:.7rem;color:#635c50;pointer-events:none}
+.rt-curva small {color:#635c50}
+.previsao-opcoes {border:1px solid #e8e2d5;border-radius:12px;padding:10px 14px;display:grid;gap:4px;margin:0;min-width:0}
+.previsao-opcoes legend {font-weight:700;padding:0 6px}
+.previsao-opcao {display:flex;gap:10px;align-items:flex-start;padding:8px 0;cursor:pointer}
+.previsao-opcao input {width:20px;height:20px;margin:0;flex:none;accent-color:#246945}
+.previsao-opcao small {display:block;color:#635c50;font-size:.84rem;line-height:1.4}

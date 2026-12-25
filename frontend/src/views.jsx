@@ -308,21 +308,21 @@ function WeekView({ ref0, agSlots, data, unit, somenteLeitura = false }) {
   const start = weekStart(ref0), t = todayISO();
   const days = Array.from({ length: 7 }, (_, i) => addDays(start, i));
   return (
-    <div className="agenda" style={{ "--cols": 7 }}>
+    <div className="agenda-semana"><div className="agenda">
       {days.map((date) => {
         const slots = agSlots(date);
         const fer = feriadoDe(data, date, unit);
         return (
-          <div key={date} className={`day-col ${fer ? "feriado" : ""}`}>
+          <div key={date} className={`day-col ${fer ? "feriado" : ""} ${slots.length ? "" : "vazio"}`}>
             <div className={`day-h ${date === t ? "today" : ""}`}><b>{fmtDate(date)}</b><span>{weekdayShort(date)}</span></div>
             {/* Feriado: a escola não abre. A coluna diz isso antes de qualquer turma. */}
             {fer && <div className="col-feriado" title="A escola não abre neste dia">🚫 {fer}</div>}
             {/* todosAlunos: na semana o cartão mostra a turma inteira, não os 5 primeiros */}
-            {slots.length ? slots.map((s) => <SlotCard key={s.id} slot={s} showUnit={unit === "Todas"} todosAlunos somenteLeitura={somenteLeitura} />) : !fer && <div className="day-empty">—</div>}
+            {slots.length ? <div className="day-slots">{slots.map((s) => <SlotCard key={s.id} slot={s} showUnit={unit === "Todas"} todosAlunos somenteLeitura={somenteLeitura} />)}</div> : !fer && <div className="day-empty">Sem turmas</div>}
           </div>
         );
       })}
-    </div>
+    </div></div>
   );
 }
 

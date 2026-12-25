@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
 import { api } from "./api.js";
+import { CaixaAceite } from "./TermosAluna.jsx";
 import { todayISO, addDays, fmtDate, fmtDateLong, money, capitalize, fimDaAula, validarCPF, formatarCPF, waLink, mesmaSemana, aulasSeChocam, PLANOS_MENSALISTA, FREQ_MAX_ESCALA, valorPlanoMeta } from "./helpers.js";
 
 const DOW = ["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"];
@@ -335,6 +336,7 @@ export default function FirstClassBooking({ onBack, fromSite }) {
   });
   const [email, setEmail] = useState("");
   const [birthday, setBirthday] = useState("");
+  const [aceite, setAceite] = useState(false);
   /* Modalidade escolhida: "avulso" | "mensal1" … "mensal4".
      Para mensalista: tipo (fixo/escala). */
   const [modalidade, setModalidade] = useState("mensal1");
@@ -463,6 +465,7 @@ export default function FirstClassBooking({ onBack, fromSite }) {
     if (!/\S+@\S+\.\S+/.test(email.trim())) return flash("Informe um email válido.");
     if (!/^\d{4}-\d{2}-\d{2}$/.test(birthday)) return flash("Informe a sua data de nascimento.");
     if (birthday >= todayISO()) return flash("A data de nascimento precisa ser no passado.");
+    if (!aceite) return flash("Leia e aceite os Termos de Uso e a Política de Privacidade para continuar.");
     if (!isAvulso && tipo === "escala" && freq > FREQ_MAX_ESCALA)
       return flash(`O plano de ${freq}x por semana é só com horário fixo.`);
     /* Faltou escolher horário da semana: só deixa seguir se a semana não tem
@@ -479,6 +482,7 @@ export default function FirstClassBooking({ onBack, fromSite }) {
         unit: slot.unit, slotId: slot.id,
         extraSlotIds: isAvulso ? [] : extras.slice(0, freq - 1).map((s) => s.id),
         firstClass: true,
+        aceiteTermos: meta.termosVersao,
         plan: isAvulso ? "avulso" : "mensalista",
         modalidade: isAvulso ? "avulso" : "mensal",
         value: isAvulso ? valorAvulsa : undefined,
@@ -816,6 +820,7 @@ export default function FirstClassBooking({ onBack, fromSite }) {
                 </div>
               ) : null}
 
+              <CaixaAceite marcado={aceite} onChange={setAceite} disabled={busy} />
               <button className="pt-btn" onClick={gerarPix} disabled={busy || validando}>
                 {busy ? "Gerando…" : total === 0 ? "Confirmar minha vaga →" : `Gerar Pix de ${money(total)} →`}
               </button>

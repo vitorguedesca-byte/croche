@@ -11,6 +11,7 @@ import { Recibo } from "./Recibos.jsx";
 import { EntrarComChave } from "./Chaves.jsx";
 import { ConviteInstalacao, disconnectPush } from "./PwaControls.jsx";
 import { CartaoBeneficios } from "./Beneficios.jsx";
+import { AceiteTermos } from "./TermosAluna.jsx";
 import { Ano, Frequencia } from "./RotinasPortal.jsx";
 import { baixarAula } from "./calendario.js";
 import { MensalidadeInicio, PerfilAluna, ProximaAulaInicio, SECOES_ALUNAS, secaoDoEndereco } from "./PortalAlunas.jsx";
@@ -355,6 +356,14 @@ export default function ClientPortal({ onBack, fromSite, kiosk, onSairKiosk }) {
   }
 
   /* ---------- conectado ---------- */
+  if (data.termos && !data.termos.aceitoEm) {
+    return (
+      <PortalShell>
+        <AceiteTermos portalKey={phone} versao={data.termos.versao} nome={(data.client?.name || "").split(" ")[0]} tablet={kiosk}
+          onAceito={termos => setData(atual => atual && { ...atual, termos })} onSair={() => disconnect()} />
+      </PortalShell>
+    );
+  }
   const t = todayISO();
   // O que ela liberou agora vale por cima do que veio do servidor, até o
   // recarregamento trazer o mesmo estado.
@@ -789,8 +798,8 @@ export default function ClientPortal({ onBack, fromSite, kiosk, onSairKiosk }) {
           {cliente.plan === "mensalista" || data.invoices?.length ? mensalidade : <p className="pt-empty">Você ainda não tem mensalidades registradas.</p>}
         </div>
         <div className="portal-pagina" hidden={secao !== "perfil"}>
-          <PerfilAluna ativo={secao === "perfil"} cliente={cliente} portalKey={phone} foto={foto} urlFoto={urlFoto} onEditarFoto={recarregarFoto}
-            suporteHref={suporteHref} onAtualizar={() => load(phone)} onSair={() => disconnect()}
+          <PerfilAluna cliente={cliente} portalKey={phone} foto={foto} urlFoto={urlFoto} onEditarFoto={recarregarFoto}
+            suporteHref={suporteHref} onDadosSalvos={() => refreshSilencioso(phone)} onAtualizar={() => load(phone)} onSair={() => disconnect()}
             onTrocarUnidade={units.length > 1 ? () => disconnect(true) : null} atualizando={loading} />
         </div>
         <NavegacaoPortal titulo="Navegação da aluna" secoes={SECOES_ALUNAS} secaoAtual={secao} onNavegar={trocarSecao} />

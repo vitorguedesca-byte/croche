@@ -7,13 +7,16 @@ import { cicloMensal, deslocarData, fluxoPorDia, titulosEmAberto } from "./finan
 import RelatoriosFinanceiros from "./RelatoriosFinanceiros.jsx";
 import VisaoFinanceira, { SaldosPorConta } from "./VisaoFinanceira.jsx";
 import { PrevisaoCaixa } from "./Planejamento.jsx";
+import Comparativo from "./Comparativo.jsx";
 import { DataAudit } from "./DataAudit.jsx";
 import "./gestao-financeira.css";
 
 const root = "/api/gestao-financeira";
 const areas = { resumo: "Visão geral", operacao: "Operação", relatorios: "Relatórios" };
 const operacoes = { pagar: "A pagar", receber: "A receber", recebimentos: "Recebimentos", movimentos: "Movimentos", conciliacao: "Conciliação", contas: "Contas e saldos" };
-const relatorios = { caixa: "Fluxo de caixa", vencimentos: "Vencimentos", unidades: "Por unidade", conferencia: "Conciliação", previsao: "Previsão de 90 dias", auditoria: "Auditoria" };
+// Estes calculam o próprio período e não usam o seletor da tela.
+const semPeriodo = ["previsao", "comparativo", "auditoria"];
+const relatorios = { caixa: "Fluxo de caixa", previsao: "Previsão de 90 dias", comparativo: "Comparativo", vencimentos: "Vencimentos", unidades: "Por unidade", conferencia: "Conciliação", auditoria: "Auditoria" };
 const opcoesForma = ["Pix", "Dinheiro", "Cartão", "Boleto", "Transferência", "Outro"];
 const status = linha => linha.cancelado ? "Cancelado" : linha.centavos === linha.liquidado ? "Quitado" : linha.liquidado ? "Baixa parcial" : linha.vencimento < todayISO() ? "Vencido" : "Em aberto";
 const emAberto = linha => !linha.cancelado && linha.liquidado < linha.centavos;
@@ -336,7 +339,7 @@ export default function GestaoFinanceira({ go, params, somenteLeitura }) {
   return <div className="op-page finance-page">
     <div className="finance-toolbar" ref={toolbar}>
       <nav aria-label="Gestão financeira" className="finance-main-nav">{Object.entries(areas).map(([id, titulo]) => <button key={id} type="button" aria-pressed={id === area} onClick={() => setArea(id)}>{titulo}</button>)}</nav>
-      {(area !== "relatorios" || !["previsao","auditoria"].includes(relatorio)) && <PeriodoFinanceiro periodo={periodo} aplicar={setPeriodo} />}
+      {(area !== "relatorios" || !semPeriodo.includes(relatorio)) && <PeriodoFinanceiro periodo={periodo} aplicar={setPeriodo} />}
     </div>
     {area === "operacao" && <MenuFinanceiro itens={operacoes} titulo="Área da operação" atual={operacao} escolher={escolherOperacao} />}
     {area === "relatorios" && <MenuFinanceiro itens={relatorios} titulo="Tipo de relatório" atual={relatorio} escolher={setRelatorio} />}
@@ -345,8 +348,9 @@ export default function GestaoFinanceira({ go, params, somenteLeitura }) {
     {carregando && !data && <p className="finance-panel" role="status">Carregando dados financeiros…</p>}
     {data && area === "resumo" && <VisaoFinanceira dados={data} periodo={periodo} abrirOperacao={abrirOperacao} abrirRelatorio={abrirRelatorio} go={go} {...resumo} />}
     {area === "relatorios" && relatorio === "previsao" && <PrevisaoCaixa />}
+    {area === "relatorios" && relatorio === "comparativo" && <Comparativo />}
     {area === "relatorios" && relatorio === "auditoria" && <section className="op-panel"><h2>Auditoria financeira</h2><DataAudit financeiro /></section>}
-    {data && area === "relatorios" && !["previsao","auditoria"].includes(relatorio) && <RelatoriosFinanceiros key={relatorio} relatorio={relatorio} dados={data} periodo={periodo} titulos={resumo.titulos} />}
+    {data && area === "relatorios" && !semPeriodo.includes(relatorio) && <RelatoriosFinanceiros key={relatorio} relatorio={relatorio} dados={data} periodo={periodo} titulos={resumo.titulos} />}
     {data && area === "operacao" && <>
       {["pagar", "receber"].includes(operacao) && <ListaLancamentos key={`${operacao}:${filtroInicial}`} tipo={operacao} data={data} filtroInicial={filtroInicial} go={go} aPagar={resumo.aPagar} aReceber={resumo.aReceber} {...actions} />}
       {operacao === "recebimentos" && <Recebimentos data={data} {...actions} />}

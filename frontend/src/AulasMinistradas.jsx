@@ -2,10 +2,12 @@ import { Comprovantes } from "./Recibos.jsx";
 import { useEffect, useState } from "react";
 import { api, getSession } from "./api.js";
 import { compLabel, fmtDate, todayISO } from "./helpers.js";
-import { confirmModal, promptModal } from "./toast.jsx";
-import { Campo, Valor, campos, centavos, exportarOperacao, moeda, SeletorPeriodo, useDadosOperacao, useOperacao } from "./operacao.jsx";
+import { promptModal } from "./toast.jsx";
+import { AvisosInstrutoras, PainelAulas } from "./AulasAdmin.jsx";
+import { exportarOperacao, moeda, SeletorPeriodo, useDadosOperacao, useOperacao } from "./operacao.jsx";
 
 const root = "/api/aulas-ministradas";
+const valorDaAula = aula => aula.centavos ? moeda(aula.centavos) : "Valor a definir";
 const unidadeDaAula = aula => aula.unidade || "Sem unidade";
 
 function ciclo(competencia) {
@@ -28,7 +30,7 @@ function competenciaDoAviso() {
 
 export default function AulasMinistradas({ go, ativo = true }) {
   const admin = getSession()?.role === "admin";
-  const [periodo, setPeriodo] = useState(() => ciclo((!admin && competenciaDoAviso()) || todayISO().slice(0, 7)));
+  const [periodo, setPeriodo] = useState(() => ciclo((!admin && competenciaDoAviso()) || competenciaEmAndamento(todayISO())));
   const [instrutora, setInstrutora] = useState("");
   const [unidade, setUnidade] = useState("");
   const { data, erro, carregando, recarregar } = useDadosOperacao(ativo ? `${root}?${new URLSearchParams(periodo)}` : null);
@@ -40,19 +42,9 @@ export default function AulasMinistradas({ go, ativo = true }) {
     (!instrutora || String(aula.instrutoraId) === instrutora) &&
     (!unidadeSelecionada || unidadeDaAula(aula) === unidadeSelecionada)
   );
-  const pendentes = new Map();
-  for (const aula of aulasDoPeriodo) {
-    if (aula.lancamentoId) continue;
-    const resumo = pendentes.get(aula.instrutoraId) || { nome: aula.instrutora, quantidade: 0, centavos: 0 };
-    resumo.quantidade++;
-    resumo.centavos += aula.centavos;
-    pendentes.set(aula.instrutoraId, resumo);
-  }
   const competencia = periodo.ate.slice(0, 7);
   const cicloSelecionado = ciclo(competencia);
   const hoje = todayISO();
-  const podeFechar = periodo.de === cicloSelecionado.de && periodo.ate === cicloSelecionado.ate && hoje >= periodo.ate;
-  const turmasSemRegistro = data?.turmasSemRegistro || [];
   const revisoes = data?.revisoes || [];
   const listaInstrutoras = new Map(data?.aulas.map(aula => [aula.instrutoraId, aula.instrutora]));
   for (const pessoa of data?.instrutoras || []) listaInstrutoras.set(pessoa.id, pessoa.nome || pessoa.username);
@@ -77,23 +69,8 @@ export default function AulasMinistradas({ go, ativo = true }) {
     };
   }, [admin, recarregar]);
 
-  const salvar = async event => {
-    const form = event.currentTarget;
-    const dados = campos(event);
-    if (await executar(event, () => api.operacao("POST", root, { ...dados, centavos: centavos(dados.valor) }), "Aula registrada.")) form.reset();
-  };
-  const fechar = async event => {
-    event.preventDefault();
-    const dados = campos(event);
-    if (turmasSemRegistro.length > 0 && !(await confirmModal({
-      title: "Conferir turmas antes de fechar",
-      message: `Há ${turmasSemRegistro.length} turma(s) de ${fmtDate(cicloSelecionado.ate)} na agenda sem aula registrada. Confirme se as aulas dadas por esta instrutora já foram incluídas.`,
-      confirmLabel: "Gerar conta a pagar",
-    }))) return;
-    return executar(null, () => api.operacao("POST", `${root}/fechamentos`, { instrutoraId: dados.instrutoraId, competencia }), "Fechamento criado em Contas a pagar para o dia 10.");
-  };
   const corrigir = async aula => {
-    const motivo = await promptModal({ title: "Remover registro para corrigir", label: "Motivo", required: true, minLength: 3, maxLength: 250, confirmLabel: "Remover registro" });
+    const motivo = await promptModal({ title: "Remover registro para corrigir", message: aula.lancamentoId ? "Esta aula já está num fechamento sem pagamento. O valor sai da conta a pagar." : undefined, label: "Motivo", required: true, minLength: 3, maxLength: 250, confirmLabel: "Remover registro" });
     if (motivo) await executar(null, () => api.operacao("POST", `${root}/${aula.id}/corrigir`, { motivo }), "Registro removido. Você pode lançar a aula novamente.");
   };
   const pedirRevisao = async () => {
@@ -119,7 +96,7 @@ export default function AulasMinistradas({ go, ativo = true }) {
   return <div className={`op-page${admin ? "" : " instrutora-recebimentos"}`}>
     {admin ? <>
       {seletor}
-      <div className="op-actions"><label className="op-actions">Competência do fechamento {mesDoFechamento}</label>{cicloEmAndamento}</div>
+      <div className="op-actions aulas-competencia"><div className="op-periodo"><label>Competência do fechamento{mesDoFechamento}</label></div>{cicloEmAndamento}</div>
     </> : <section className="instrutora-filtros" aria-label="Período do extrato">
       <div className="instrutora-filtros-principais">
         <label className="instrutora-competencia">Competência do fechamento{mesDoFechamento}</label>
@@ -133,44 +110,10 @@ export default function AulasMinistradas({ go, ativo = true }) {
     {mensagem}
     {erro && <p className="op-message" role="alert">{erro} <button className="btn btn-outline" onClick={recarregar}>Tentar novamente</button></p>}
     {carregando && !data && <p role="status">Carregando aulas…</p>}
-    {data && admin && <div className="op-columns">
-      <section className="op-panel">
-        <h2>Registrar aula dada</h2>
-        {!data.instrutoras.length && <p>Cadastre uma conta com o perfil Instrutora em Usuários e acessos.</p>}
-        <form className="op-form" onSubmit={salvar}>
-          <label className="op-wide">Horário da agenda<select name="slotId" required defaultValue=""><option value="" disabled>Selecionar horário</option>
-            {data.turmas.map(slot => <option key={slot.id} value={slot.id}>{fmtDate(slot.date)} · {slot.time} · {slot.unit} · {slot._count.bookings} presenças</option>)}
-          </select></label>
-          <label>Quem deu a aula<select name="instrutoraId" required defaultValue=""><option value="" disabled>Selecionar instrutora</option>
-            {data.instrutoras.map(pessoa => <option key={pessoa.id} value={pessoa.id}>{pessoa.nome || pessoa.username}</option>)}
-          </select></label>
-          <Valor label="Valor combinado pela aula (R$)" />
-          <Campo label="Observação" name="anotacao" maxLength={250} />
-          <button className="btn" disabled={busy || !data.turmas.length || !data.instrutoras.length}>Registrar aula</button>
-        </form>
-      </section>
-      <section className="op-panel">
-        <h2>Fechamento por instrutora</h2>
-        {turmasSemRegistro.length > 0 && <div className="op-detail" aria-label="Turmas pendentes no fechamento">
-          <h3>Turmas de {fmtDate(cicloSelecionado.ate)} sem registro</h3>
-          <p>Confira se estas turmas aconteceram antes de fechar.</p>
-          <ul className="op-list">{turmasSemRegistro.map(turma => <li className="op-row" key={turma.id}>
-            <div><strong>{turma.time} · {turma.unit}</strong><br /><small>{turma.prof || "Instrutora a confirmar"}</small></div>
-            <small>{turma.horarioIniciado ? `${turma._count.bookings} presença(s)` : "Na agenda"}</small>
-          </li>)}</ul>
-        </div>}
-        {pendentes.size > 0 ? <form className="op-form" onSubmit={fechar}>
-          <label>Instrutora<select name="instrutoraId" required defaultValue=""><option value="" disabled>Selecionar instrutora</option>
-            {[...pendentes].map(([id, item]) => <option key={id} value={id}>{item.nome} · {item.quantidade} aula(s) · {moeda(item.centavos)}</option>)}
-          </select></label>
-          <p className="op-wide">Fechamento em {fmtDate(cicloSelecionado.ate)}. Pagamento em {fmtDate(competencia + "-10")}.</p>
-          <button className="btn" disabled={busy || !podeFechar}>Gerar conta a pagar</button>
-          {!podeFechar && <p className="op-wide">Selecione um ciclo completo e aguarde o dia do fechamento.</p>}
-        </form> : <p>Nenhuma aula pendente de fechamento no recorte.</p>}
-        <div><button className="btn btn-outline" onClick={() => go("gestao-financeira", { aba: "pagar" })}>Abrir contas a pagar</button></div>
-      </section>
-    </div>}
+    {data && admin && <PainelAulas data={data} periodo={periodo} cicloCompleto={periodo.de === cicloSelecionado.de && periodo.ate === cicloSelecionado.ate}
+      competencia={competencia} recarregar={recarregar} go={go} />}
     {data && admin && <RevisoesRecebimento revisoes={revisoes} onConcluir={concluirRevisao} busy={busy} />}
+    {data && admin && <AvisosInstrutoras avisos={data.avisos} />}
     {data && admin && <section className="op-panel">
       <h2>Relatório de aulas dadas</h2>
       {(data.fechamentos || []).filter(f => f.pagamentos?.length && aulas.some(a => a.lancamentoId === f.id)).map(f =>
@@ -183,16 +126,16 @@ export default function AulasMinistradas({ go, ativo = true }) {
       <div className="op-metrics">
         <div><span>Aulas registradas</span><strong>{aulas.length}</strong></div>
         <div><span>Valor no período</span><strong>{moeda(aulas.reduce((sum, aula) => sum + aula.centavos, 0))}</strong></div>
-        <div><span>Valor a conferir</span><strong>{moeda(aulas.filter(aula => !aula.lancamentoId).reduce((sum, aula) => sum + aula.centavos, 0))}</strong></div>
+        <div><span>Ainda não fechado</span><strong>{moeda(aulas.filter(aula => !aula.lancamentoId).reduce((sum, aula) => sum + aula.centavos, 0))}</strong></div>
         <div><span>Valor pago</span><strong>{moeda(aulas.filter(aula => aula.situacao === "Pago").reduce((sum, aula) => sum + aula.centavos, 0))}</strong></div>
       </div>
       {!aulas.length && <p>Nenhuma aula registrada nesse recorte.</p>}
       <ul className="op-list">{aulas.map(aula => <li key={aula.id} className="op-row">
-        <div><strong>{aula.instrutora}</strong><br /><small>{[fmtDate(aula.dia), aula.hora, aula.unidade, aula.situacao].join(" · ")}</small></div>
-        <strong>{moeda(aula.centavos)}</strong>
+        <div><strong>{aula.instrutora}</strong><br /><small>{[fmtDate(aula.dia), aula.hora, aula.unidade, aula.origem === "ponto" ? "Ponto da instrutora" : "Lançada pela administração", aula.situacao].join(" · ")}</small></div>
+        <strong>{valorDaAula(aula)}</strong>
         {aula.vencimento && <small className="op-extra">Vencimento {fmtDate(aula.vencimento)}{aula.ultimaBaixa ? ` · Última baixa ${fmtDate(aula.ultimaBaixa)}` : ""}</small>}
         {aula.anotacao && <p className="op-extra">{aula.anotacao}</p>}
-        {admin && !aula.lancamentoId && <div className="op-extra"><button disabled={busy} className="btn btn-outline" onClick={() => corrigir(aula)}>Corrigir registro</button></div>}
+        {admin && aula.podeCorrigir && <div className="op-extra"><button disabled={busy} className="btn btn-outline" onClick={() => corrigir(aula)}>Corrigir registro</button></div>}
       </li>)}</ul>
       {aulas.length > 0 && <ExportarAulas aulas={aulas} />}
     </section>}
@@ -219,7 +162,7 @@ function RevisoesRecebimento({ revisoes, onPedir, onConcluir, busy }) {
 }
 
 function ExportarAulas({ aulas }) {
-  return <div><button className="btn btn-outline" onClick={() => exportarOperacao("aulas-ministradas", ["Instrutora", "Data", "Hora", "Unidade", "Valor (R$)", "Situação"], aulas.map(aula => [aula.instrutora, aula.dia, aula.hora, aula.unidade, aula.centavos / 100, aula.situacao]))}>Exportar relatório</button></div>;
+  return <div><button className="btn btn-outline" onClick={() => exportarOperacao("aulas-ministradas", ["Instrutora", "Data", "Hora", "Unidade", "Valor (R$)", "Registro", "Situação"], aulas.map(aula => [aula.instrutora, aula.dia, aula.hora, aula.unidade, aula.centavos / 100, aula.origem === "ponto" ? "Ponto" : "Administração", aula.situacao]))}>Exportar relatório</button></div>;
 }
 
 function EstadoRecebimento({ estado }) {
@@ -254,7 +197,7 @@ function ExtratoInstrutora({ aulas, fechamentos }) {
       {aulas.length > 0 && <>
         <ul className="op-list">{aulas.map(aula => <li key={aula.id} className="op-row">
           <div><strong>{fmtDate(aula.dia)} · {aula.hora}</strong><br /><small>{aula.unidade}</small></div>
-          <strong>{moeda(aula.centavos)}</strong>
+          <strong>{valorDaAula(aula)}</strong>
           <div className="op-extra"><EstadoRecebimento estado={aula.situacao} /></div>
           {aula.anotacao && <p className="op-extra">{aula.anotacao}</p>}
         </li>)}</ul>

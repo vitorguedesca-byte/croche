@@ -1,4 +1,5 @@
-import { dia, exigir, hojeBR, inteiro, rota, texto } from "./operacao.js";
+import { cicloInstrutoras, dia, exigir, hojeBR, inteiro, rota, texto } from "./operacao.js";
+import { competenciaDaAula } from "./aulasMinistradas.js";
 
 const deslocar = (data, dias) => new Date(Date.parse(data + "T12:00:00Z") + dias * 86400000).toISOString().slice(0, 10);
 
@@ -17,8 +18,10 @@ export function parcelasMensais(base, parcelas, serie) {
     vencimento: mesSeguinte(base.vencimento, i), competencia: mesSeguinte(base.competencia + "-01", i).slice(0, 7) }));
 }
 
-export function projetar(hoje, saldo, lancamentos, faturas, contas) {
-  const linhas = Array.from({ length: 90 }, (_, i) => ({ dia: deslocar(hoje, i), entradas: 0, saidas: 0, abertura: 0 }));
+/* As estimativas (mensalidades que ainda não foram emitidas) saem numa coluna
+   própria: a tela mostra e deixa somar, mas elas não são um valor lançado. */
+export function projetar(hoje, saldo, lancamentos, faturas, contas, estimativas = []) {
+  const linhas = Array.from({ length: 90 }, (_, i) => ({ dia: deslocar(hoje, i), entradas: 0, saidas: 0, abertura: 0, estimadas: 0 }));
   const porDia = new Map(linhas.map(l => [l.dia, l]));
   const atrasos = { pagar: 0, receber: 0 };
   function incluir(vencimento, tipo, restante) {
@@ -28,6 +31,7 @@ export function projetar(hoje, saldo, lancamentos, faturas, contas) {
   }
   for (const l of lancamentos) if (!l.cancelado) incluir(l.vencimento, l.tipo, l.centavos - l.liquidado);
   for (const f of faturas) incluir(f.dueDate, "receber", f.amountCents);
+  for (const e of estimativas) if (porDia.has(e.dueDate)) porDia.get(e.dueDate).estimadas += e.amountCents;
   for (const c of contas) {
     if (c.aberturaEm <= hoje) saldo += c.saldoInicial;
     else if (porDia.has(c.aberturaEm)) porDia.get(c.aberturaEm).abertura += c.saldoInicial;
@@ -40,17 +44,39 @@ export function projetar(hoje, saldo, lancamentos, faturas, contas) {
   return { inicial, atrasos, linhas };
 }
 
-export function instalarPlanejamento(router, prisma, root) {
+// Aula dada e ainda não fechada já é dívida com a instrutora: vence no dia 10 do ciclo dela.
+export function provisaoDasAulas(aulas) {
+  return aulas.map(a => ({ tipo: "pagar", vencimento: cicloInstrutoras(competenciaDaAula(a.dia)).vencimento, liquidado: 0, centavos: a.centavos }));
+}
+
+export function instalarPlanejamento(router, { prisma, root, recebimentos, estimarMensalidades }) {
+  async function semVinculo(de, ate) {
+    const [itens, vinculados] = await Promise.all([recebimentos(de, ate), prisma.movimentoFinanceiro.findMany({ where: { origem: { not: null }, estornadoEm: null }, select: { origem: true } })]);
+    const comConta = new Set(vinculados.map(m => m.origem));
+    return itens.reduce((s, v) => comConta.has(v.origem) ? s : s + v.centavos, 0);
+  }
   router.get(root + "/previsao", rota(async (_req, res) => {
     const hoje = hojeBR(), fim = deslocar(hoje, 89);
-    const [saldo, contas, lancamentos, faturas] = await Promise.all([
-      prisma.movimentoFinanceiro.aggregate({ where: { dia: { lte: hoje }, estornadoEm: null }, _sum: { centavos: true } }),
-      prisma.contaFinanceira.findMany({ where: { aberturaEm: { lte: fim } }, select: { aberturaEm: true, saldoInicial: true } }),
+    const [porConta, contas, lancamentos, faturas, aulas, estimativas] = await Promise.all([
+      prisma.movimentoFinanceiro.groupBy({ by: ["contaId"], where: { dia: { lte: hoje }, estornadoEm: null }, _sum: { centavos: true } }),
+      prisma.contaFinanceira.findMany({ where: { aberturaEm: { lte: fim } }, select: { id: true, nome: true, aberturaEm: true, saldoInicial: true }, orderBy: { nome: "asc" } }),
       prisma.lancamentoFinanceiro.findMany({ where: { cancelado: false, vencimento: { lte: fim }, liquidado: { lt: prisma.lancamentoFinanceiro.fields.centavos } },
         select: { tipo: true, vencimento: true, liquidado: true, centavos: true } }),
       prisma.invoice.findMany({ where: { status: "pendente", dueDate: { lte: fim } }, select: { amountCents: true, dueDate: true } }),
+      prisma.aulaMinistrada.findMany({ where: { lancamentoId: null, centavos: { gt: 0 } }, select: { dia: true, centavos: true } }),
+      estimarMensalidades(hoje, fim),
     ]);
-    res.json(projetar(hoje, saldo._sum.centavos || 0, lancamentos, faturas, contas));
+    const movimentado = new Map(porConta.map(m => [m.contaId, m._sum.centavos || 0]));
+    const abertas = contas.filter(c => c.aberturaEm <= hoje);
+    /* Mensalidade recebida que ninguém vinculou a uma conta não aparece em
+       saldo nenhum, mas o dinheiro entrou. Só conta a partir da abertura da
+       primeira conta: antes disso já está no saldo inicial. */
+    const inicio = abertas.map(c => c.aberturaEm).sort()[0];
+    const semConta = inicio ? await semVinculo(inicio, hoje) : 0;
+    const provisao = provisaoDasAulas(aulas);
+    res.json({ ...projetar(hoje, [...movimentado.values()].reduce((s, v) => s + v, 0), [...lancamentos, ...provisao], faturas, contas, estimativas),
+      contas: abertas.map(c => ({ id: c.id, nome: c.nome, saldo: c.saldoInicial + (movimentado.get(c.id) || 0) })),
+      semConta, aulasAbertas: provisao.reduce((s, a) => s + a.centavos, 0) });
   }));
   router.post(root + "/lancamentos/:id/encerrar-serie", rota(async (req, res) => {
     const id = inteiro(req.params.id);

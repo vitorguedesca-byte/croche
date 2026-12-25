@@ -1,0 +1,35 @@
+.aulas-competencia { align-items: end; }
+.aulas-metricas { grid-template-columns: repeat(auto-fit, minmax(min(10.2rem, 100%), 1fr)); }
+.aulas-metricas > div { align-content: start; }
+#aulas-instrutoras, #aulas-sem-instrutora, #revisoes-recebimento { scroll-margin-block-start: 7rem; }
+.aulas-pendencias { list-style: none; margin: 0; padding: 0; display: grid; }
+.aulas-pendencias li { display: flex; align-items: center; justify-content: space-between; gap: .75rem; padding-block: .55rem; border-block-start: 1px solid var(--line); }
+.aulas-pendencias li:first-child { border-block-start: 0; }
+.aulas-pendencias span { min-inline-size: 0; overflow-wrap: anywhere; }
+.aulas-pendencias .btn { flex: none; min-block-size: 42px; }
+.op-metrics small { color: var(--muted); font-size: .78rem; }
+.aulas-instrutora { display: grid; grid-template-columns: minmax(11rem, 1fr) minmax(0, 1.7fr) auto; gap: .8rem 1.2rem; align-items: center; padding: .85rem; border: 1px solid var(--line); border-radius: .7rem; }
+.aulas-instrutora-nome { display: flex; align-items: center; gap: .65rem; min-inline-size: 0; }
+.aulas-instrutora-nome strong { overflow-wrap: anywhere; }
+.aulas-instrutora-nome small, .aulas-turma small { display: block; color: var(--muted); }
+.aulas-instrutora dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(6.2rem, 1fr)); gap: .5rem; margin: 0; }
+.aulas-instrutora dt { color: var(--muted); font-size: .78rem; }
+.aulas-instrutora dd { margin: 0; font-weight: 700; font-variant-numeric: tabular-nums; }
+.aulas-instrutora-acoes { display: flex; flex-wrap: wrap; gap: .5rem; justify-content: flex-end; align-items: end; }
+.aulas-instrutora form { display: grid; grid-template-columns: 6.5rem auto; gap: .25rem .4rem; }
+.aulas-instrutora form label { grid-column: 1 / -1; font-size: .78rem; font-weight: 650; }
+.aulas-instrutora :is(input, .btn), .aulas-turma :is(select, .btn) { min-block-size: 42px; }
+.aulas-instrutora input, .aulas-turma select { inline-size: 100%; min-inline-size: 0; padding: .45rem .6rem; border: 1px solid var(--line); border-radius: .55rem; background: #fff; color: var(--ink); font: inherit; font-size: 1rem; }
+.aulas-instrutora > .op-message { grid-column: 1 / -1; }
+.aulas-turma { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 24rem); gap: .6rem 1rem; align-items: center; padding: .65rem .8rem; border: 1px solid var(--line); border-radius: .65rem; }
+.aulas-turma form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .4rem; }
+@media (min-width: 1151px) and (max-width: 1450px) {
+  .aulas-instrutora dl { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 1150px) {
+  .aulas-instrutora { grid-template-columns: minmax(0, 1fr); }
+  .aulas-instrutora-acoes { justify-content: flex-start; }
+}
+@media (max-width: 700px) {
+  .aulas-turma { grid-template-columns: minmax(0, 1fr); }
+}

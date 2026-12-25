@@ -1,4 +1,5 @@
 import { parcelasMensais, instalarPlanejamento } from "./planejamento.js";
+import { instalarComparativo } from "./comparativo.js";
 import { Router } from "express";
 import { createHash, randomUUID } from "node:crypto";
 import multer from "multer";
@@ -51,10 +52,12 @@ export function lerExtratoOfx(conteudo) {
   return { identificador: hash([tag(extrato, "BANKID"), tag(extrato, "BRANCHID"), conta].join("|")), linhas: [...linhas.values()] };
 }
 
-export function criarGestaoFinanceira({ prisma, carregarVendas }) {
+export function criarGestaoFinanceira({ prisma, carregarVendas, estimarMensalidades }) {
   const router = Router();
   const root = "/api/gestao-financeira";
-  instalarPlanejamento(router, prisma, root);
+  instalarPlanejamento(router, { prisma, root, estimarMensalidades,
+    recebimentos: async (de, ate) => fonteDeVendas((await carregarVendas(de, ate)).itens) });
+  instalarComparativo(router, { prisma, carregarVendas, root });
   const contaSelect = { id: true, nome: true, aberturaEm: true, saldoInicial: true };
   const buscarConta = async (db, id, data) => {
     const conta = await db.contaFinanceira.findUnique({ where: { id: inteiro(id) }, select: contaSelect });

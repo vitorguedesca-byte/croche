@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Chamada } from "./RotinasPortal.jsx";
 import { AlunaNaAgenda } from "./PerfilAlunaNaAgenda.jsx";
+import { PontoDaTurma, pontoAberto, usePonto } from "./PontoInstrutora.jsx";
 import { Agenda } from "./views.jsx";
 import { TurmaView } from "./modals.jsx";
 import { useStore } from "./store.jsx";
@@ -13,6 +14,7 @@ export default function AgendaInstrutora() {
   const { data } = useStore();
   const { open } = useModal();
   const hoje = todayISO();
+  const ponto = usePonto();
   const proximo = data.slots.filter(slot => slot.date >= hoje && !slot.bloqueada && !feriadoDe(data, slot.date, slot.unit))
     .map(slot => slot.date).sort()[0];
   const [dia, setDia] = useState(proximo || hoje);
@@ -25,8 +27,18 @@ export default function AgendaInstrutora() {
   const duracao = data.meta.duracaoAulaMin;
   const irTurma = slot => open(<TurmaView slotId={slot.id} />);
   const feriado = feriadoDe(data, dia, unidade);
+  const abertos = data.slots.filter(slot => pontoAberto(slot, ponto) && !slot.bloqueada && !feriadoDe(data, slot.date, slot.unit)
+    && slotBookingsAll(data, slot.id).some(reserva => reserva.status !== "cancelada"));
+  const irAoPonto = slot => {
+    setCalendario(false); setUnidade("Todas"); setDia(hoje);
+    requestAnimationFrame(() => requestAnimationFrame(() => document.getElementById("turma-" + slot.id)?.scrollIntoView({ block: "center" })));
+  };
 
   return <>
+    {abertos.length > 0 && <section className="portal-painel instrutora-ponto-aberto" aria-label="Ponto aberto agora">
+      <strong>Ponto aberto agora</strong>
+      <div>{abertos.map(slot => <button key={slot.id} type="button" className="btn sec" onClick={() => irAoPonto(slot)}>{hhmm(slot.time)} · {slot.unit}</button>)}</div>
+    </section>}
     <div className="instrutora-modo-agenda">
       <button type="button" aria-pressed={!calendario} onClick={() => setCalendario(false)}>Turmas por dia</button>
       <button type="button" aria-pressed={calendario} onClick={() => setCalendario(true)}>Calendário completo</button>
@@ -65,11 +77,12 @@ export default function AgendaInstrutora() {
         {turmas.map(slot => {
           const reservas = slotBookingsAll(data, slot.id);
           const ocupadas = reservas.filter(reserva => reserva.status !== "cancelada").length;
-          return <article className="portal-painel instrutora-turma" key={slot.id}>
+          return <article className="portal-painel instrutora-turma" id={"turma-" + slot.id} key={slot.id}>
             <header>
               <div><h3>{faixaHorario(hhmm(slot.time), duracao)}</h3><p>{slot.unit}</p></div>
               <span>{slot.bloqueada ? "Horário fechado" : `${ocupadas}/${slotCapacity(slot)} ocupadas`}</span>
             </header>
+            {!slot.bloqueada && !feriadoDe(data, slot.date, slot.unit) && <PontoDaTurma slot={slot} alunas={ocupadas} ponto={ponto} />}
             {reservas.length > 0 ? <ul className="instrutora-lista-alunas">
               {reservas.map(reserva => <li key={reserva.id}><AlunaNaAgenda reserva={reserva} duracao={duracao} />
                 {!slot.bloqueada && !feriadoDe(data, slot.date, slot.unit) && <Chamada reserva={reserva} />}</li>)}

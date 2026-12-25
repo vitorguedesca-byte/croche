@@ -28,6 +28,7 @@ import PortalInstrutora from "./PortalInstrutora.jsx";
 import { AdministrarBeneficios } from "./Beneficios.jsx";
 import BuscaPainel, { AtalhosDoPainel, AtalhosDoTopo, useAtalhosPainel } from "./AdminAtalhos.jsx";
 import CentralRelatorios from "./CentralRelatorios.jsx";
+import RelatorioTermos from "./RelatorioTermos.jsx";
 import AdminMenu from "./AdminMenu.jsx";
 import "./admin-painel.css";
 
@@ -67,6 +68,7 @@ const NAV = [
   { view: "rel-vendas", grupoMenu: "relatorios", ic: "📈", label: "Relatório de vendas" },
   { view: "rel-vagas", grupoMenu: "relatorios", ic: "🪑", label: "Relatório de vagas" },
   { view: "rel-presentes", grupoMenu: "relatorios", ic: "🎁", label: "Relatório de presentes" },
+  { view: "rel-termos", grupoMenu: "relatorios", ic: "✅", label: "Aceite dos termos" },
   { view: "rel-campanhas", grupoMenu: "relatorios", ic: "🎟️", label: "Relatório de campanhas" },
   { view: "rel-contatos", grupoMenu: "relatorios", ic: "📋", label: "Relatório de Alunos e Leads" },
   { view: "depoimentos", grupoMenu: "site", ic: "⭐", label: "Depoimentos" },
@@ -95,6 +97,7 @@ const TITLES = {
   "rel-vendas": ["Relatório de vendas", "O que entrou no período, por unidade e no total"],
   "rel-vagas":  ["Relatório de vagas",  "Capacidade, ocupação e tipos de aluna — por unidade e no total"],
   "rel-presentes": ["Relatório de presentes", "Aulas de presente dadas e o que aconteceu com elas — não é valor a receber"],
+  "rel-termos": ["Aceite dos termos", "Quem já confirmou os Termos de Uso e a Política de Privacidade"],
   "rel-campanhas": ["Relatório de campanhas", "Usos dos códigos, desistências, alunas novas, valores e pacote — por campanha"],
   campanhas:    ["Campanhas e códigos", "Vouchers de promoção: isenção, desconto, aula experimental e prêmios"],
   depoimentos:  ["Depoimentos",   "Gerencie os depoimentos exibidos no site"],
@@ -303,6 +306,7 @@ export default function App() {
     "rel-vendas": RelatorioVendas,
     "rel-vagas": RelatorioVagas,
     "rel-presentes": RelatorioPresentes,
+    "rel-termos": RelatorioTermos,
     "rel-campanhas": RelatorioCampanhas,
     "rel-contatos": RelatorioAlunosLeads,
     campanhas: Campanhas,

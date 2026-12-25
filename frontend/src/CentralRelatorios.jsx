@@ -4,7 +4,8 @@ import { canView } from "./access.js";
 
 const grupos = [
   { titulo: "Financeiro", itens: [
-    { tela: "gestao-financeira", relatorio: "previsao", titulo: "Previsão de 90 dias", descricao: "Saldo projetado, vencimentos e risco de saldo negativo." },
+    { tela: "gestao-financeira", relatorio: "comparativo", titulo: "Comparativo mensal, semanal e diário", descricao: "Valores e percentuais contra o período anterior, com gráfico e previsão." },
+    { tela: "gestao-financeira", relatorio: "previsao", titulo: "Previsão de 90 dias", descricao: "Saldo de hoje mais o que já existe para receber e pagar." },
     { tela: "gestao-financeira", relatorio: "auditoria", titulo: "Auditoria financeira", descricao: "Consulte quem registrou pagamentos, recebimentos ou estornos." },
     { tela: "gestao-financeira", relatorio: "caixa", titulo: "Fluxo de caixa", descricao: "Entradas, saídas, projeção e movimentação diária." },
     { tela: "gestao-financeira", relatorio: "vencimentos", titulo: "Vencimentos", descricao: "Valores a pagar e a receber por faixa de prazo." },
@@ -19,6 +20,7 @@ const grupos = [
   ] },
   { titulo: "Relacionamento", itens: [
     { tela: "rel-contatos", titulo: "Alunos e leads", descricao: "Consulte os contatos por etapa e exporte em Excel." },
+    { tela: "rel-termos", titulo: "Aceite dos termos", descricao: "Quem já confirmou os Termos de Uso e quem ainda falta." },
     { tela: "rel-campanhas", titulo: "Campanhas", descricao: "Uso dos códigos e resultados por campanha." },
   ] },
 ];

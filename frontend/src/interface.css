@@ -63,8 +63,8 @@ input, select, textarea { max-inline-size: 100%; }
   box-shadow: 0 8px 14px -10px #1d493fc7;
 }
 .pt-fidelity-cover {
-  display: block; position: relative; overflow: hidden;
-  aspect-ratio: 10 / 3; min-block-size: 6rem; max-block-size: 12rem;
+  display: block; position: relative; overflow: hidden; inline-size: 100%;
+  aspect-ratio: 10 / 4; min-block-size: 8.5rem; max-block-size: 14rem;
 }
 .pt-fidelity-preview-art {
   display: block; position: absolute; inset: 0;
@@ -79,14 +79,18 @@ input, select, textarea { max-inline-size: 100%; }
 }
 .pt-fidelity-brand { color: #f1f7e9; font-size: .85rem; font-weight: 650; }
 .pt-fidelity-peek strong { font: 600 clamp(1.28rem, 4.6vw, 1.65rem)/1.1 "Fraunces", serif; overflow-wrap: anywhere; }
+/* O nome fica impresso sobre a arte. O degradê garante a leitura com qualquer
+   imagem que a escola enviar. */
 .pt-fidelity-owner {
-  display: grid; gap: .14rem; padding: .62rem 1rem .72rem;
-  border-block-start: 1px solid #c6b47c;
-  background: linear-gradient(110deg, #153b2c, #255642);
+  display: grid; gap: .1rem; position: absolute; inset: auto 0 0;
+  padding: 2.1rem 1rem .7rem;
+  background: linear-gradient(to top, #0f3225f2 0%, #0f3225c9 52%, #0f322500 100%);
   color: #fff; overflow-wrap: anywhere;
 }
 .pt-fidelity-owner > span { color: #f0deab; font-size: .69rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
-.pt-fidelity-owner strong { font-size: 1rem; font-weight: 700; line-height: 1.25; }
+.pt-fidelity-owner strong { font-size: clamp(1rem, 4.4vw, 1.25rem); font-weight: 700; line-height: 1.2; }
+.pt-fidelity-face { position: relative; }
+.pt-fidelity-face > h3 { min-block-size: 12rem; background: linear-gradient(117deg, #286044, #5d8a64); }
 .pt-fidelity-expand {
   position: absolute; inset-block-start: 1.3rem; inset-inline-end: 1rem;
   display: block; inline-size: 2.35rem; block-size: 2.35rem; border-radius: 50%;
@@ -131,7 +135,7 @@ html:has(.pt-fidelity-dialog[open]) { overflow: hidden; }
   width: 100%; max-inline-size: none; max-block-size: none; aspect-ratio: 1600 / 1009;
   border-radius: 0; background: #eaf1e5; object-position: center;
 }
-.pt-fidelity-pass h3 { padding: .75rem 1rem 0; }
+.pt-fidelity-pass h3 { padding: .9rem 1rem 0; color: #fff; }
 .pt-fidelity-status { display: grid; gap: .4rem; justify-items: start; padding: 1rem; overflow-wrap: anywhere; }
 .pt-fidelity-status small { color: var(--muted); }
 .pt-fidelity-actions .btn { min-block-size: var(--toque); width: 100%; justify-content: center; }

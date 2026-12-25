@@ -19,6 +19,7 @@ import { parabensDoDia } from "./aniversarios.js";
 import { bindPortalBookingScope, bookingWhere, clientForPanelBooking, ownsPortalBooking, resolveBookingClient } from "./portalBookingScope.js";
 import { waWebhookJson } from "./waWebhookAuth.js";
 import { criarRegistroEventos, montarHistorico } from "./historicoAluna.js";
+import { TERMOS_VERSAO, aceiteAtual, criarCadastroAluna, ipDaVisita, registrarAceite } from "./cadastroAluna.js";
 import cors from "cors";
 import crypto from "crypto";
 import multer from "multer";
@@ -2385,6 +2386,8 @@ app.get(
         valorPlano2x: SETTINGS.valorPlano2x,
         valorPlano3x: SETTINGS.valorPlano3x,
         valorPlano4x: SETTINGS.valorPlano4x,
+        // versão dos Termos que a tela de matrícula pede para aceitar
+        termosVersao: TERMOS_VERSAO,
         // a tela tira da grade da semana os horários que se sobrepõem
         duracaoAulaMin: SETTINGS.duracaoAulaMin,
         // taxa somada ao 1º pagamento da aluna nova (0 = desligada)
@@ -2549,6 +2552,10 @@ app.post(
       if (client.unit && client.unit !== unit) return res.status(409).json({ error: "Selecione o cadastro da aluna nesta unidade." });
     } else if (entradaPublica) {
       if (!validarCPF(cpfDigits)) return res.status(400).json({ error: "CPF inválido. Verifique os números digitados." });
+      /* Sem aceite não há inscrição. O registro nasce junto da reserva, logo
+         abaixo, quando a ficha já existe. */
+      if (b.aceiteTermos !== TERMOS_VERSAO)
+        return res.status(400).json({ error: "Para continuar, leia e aceite os Termos de Uso e a Política de Privacidade. Se a opção não aparecer, atualize a página. 💚", codigo: "TERMOS" });
       client = await findEnrollment(prisma, { cpf: cpfDigits, name: b.clientName, phone: b.phone, unit });
     } else {
       client = await clientForPanelBooking(prisma, { clientName: b.clientName, phone: b.phone, unit });
@@ -2760,6 +2767,8 @@ app.post(
         },
       });
       criadas.push(booking);
+      // Vale também quando a página de matrícula é aberta num computador logado da escola.
+      if (i === 0 && client && b.firstClass && b.aceiteTermos === TERMOS_VERSAO) await registrarAceite(prisma, client, { origem: "site", ip: ipDaVisita(req), navegador: req.get("user-agent") });
 
       if (usoVoucher && i === 0) {
         await prisma.voucherUso.update({ where: { id: usoVoucher.id }, data: { bookingId: booking.id, clientId: client?.id || null } });
@@ -5615,10 +5624,30 @@ app.get("/api/relatorios/vendas", wrap(async (req, res) => {
   res.json({ ...vendas, itens: vendas.itens.map(({ origem, ...item }) => item) });
 }));
 
-app.use(criarGestaoFinanceira({ prisma, carregarVendas }));
-app.use(criarAulasMinistradas({ prisma, feriadoNoDia }));
+/* Mensalidades que ainda vão ser emitidas até `ate`, para a previsão de caixa:
+   alunas ativas de hoje, no valor de cada mês (promoção e pacote incluídos).
+   Só lê; quem emite continua sendo a rodada das mensalidades. */
+async function estimarMensalidades(hoje, ate) {
+  const comps = [];
+  for (let d = hoje.slice(0, 7) + "-15"; d.slice(0, 7) <= ate.slice(0, 7); d = addDays(d.slice(0, 7) + "-15", 30).slice(0, 7) + "-15") comps.push(d.slice(0, 7));
+  const [alunas, precos, emitidas] = await Promise.all([
+    prisma.client.findMany({ where: { plan: "mensalista", status: "ativo", matriculaStatus: { not: "pendente" } } }),
+    prisma.monthlyPrice.findMany({ where: { competencia: { in: comps } }, select: { clientId: true, competencia: true, amountCents: true } }),
+    prisma.invoice.findMany({ where: { competencia: { in: comps } }, select: { clientId: true, competencia: true } }),
+  ]);
+  const chave = (id, comp) => id + ":" + comp;
+  const precoDoMes = new Map(precos.map((p) => [chave(p.clientId, p.competencia), p.amountCents]));
+  const jaEmitida = new Set(emitidas.map((i) => chave(i.clientId, i.competencia)));
+  return alunas.flatMap((c) => comps.filter((comp) => !jaEmitida.has(chave(c.id, comp))).map((comp) => ({
+    dueDate: vencimentoDe(c, comp), amountCents: precoDoMes.get(chave(c.id, comp)) ?? Math.round((mensalidadeValorDe(c) || 0) * 100),
+  }))).filter((e) => e.amountCents > 0 && e.dueDate <= ate);
+}
+app.use(criarGestaoFinanceira({ prisma, carregarVendas, estimarMensalidades }));
+const aulasMinistradas = criarAulasMinistradas({ prisma, feriadoNoDia, duracaoAulaMin: () => SETTINGS.duracaoAulaMin });
+app.use(aulasMinistradas.router);
 app.use(criarBeneficios({ prisma }));
 app.use(criarFotosPerfil({ prisma }));
+app.use(criarCadastroAluna({ prisma, registrarEvento: eventosAluna.registrar }));
 app.use(criarRecibos({ prisma }));
 app.use(criarAprendizado({ prisma, feriadoNoDia }));
 app.use(criarAcompanhamento({ prisma }));
@@ -5629,6 +5658,7 @@ app.use(push.router);
 const ofertasVaga = criarOfertasDeVaga({ prisma, feriadoNoDia });
 const avisarApps = async () => {
   await ofertasVaga.rodada();
+  await aulasMinistradas.fecharAutomaticamente().catch(e => console.warn("[fechamento instrutoras]", e.code || e.message));
   await push.rodada();
 };
 setInterval(avisarApps, 5 * 60_000).unref();
@@ -6700,6 +6730,8 @@ app.get("/api/portal/:key", wrap(async (req, res) => {
   const ofertas = await ofertasVaga.ofertasDaAluna(client.id, available.filter(slot => !bookings.some(b => b.slotId === slot.id && b.status !== "cancelada")));
   res.json({
     client: safeClient(client),
+    // aceite dos Termos: sem ele, a tela pede a confirmação antes de abrir o portal
+    termos: await aceiteAtual(prisma, client),
     bookings,
     available,
     ofertas,

@@ -3,6 +3,7 @@ import { api, getSession } from "./api.js";
 import { Select, Modal, useModal } from "./ui.jsx";
 import { useStore } from "./store.jsx";
 import { toast, confirmModal } from "./toast.jsx";
+import { AvatarPerfil, EditarFotoPerfil, useFotoPerfil } from "./FotoPerfil.jsx";
 import "./acessos.css";
 
 const date = v => v ? new Date(v).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo", dateStyle: "short", timeStyle: "short" }) : "Ainda não entrou";
@@ -16,6 +17,20 @@ function ModulePermissions({ modules, value, onChange, legend = "Módulos que o 
     {onChange ? <Select id={`perm-${m.key}`} value={value[m.key] || 0} onChange={v => onChange({ ...value, [m.key]: Number(v) })} options={LEVELS.slice(0, m.readOnly ? 2 : 3).map((label, level) => ({ value: level, label }))} />
       : <span className={`badge ${value[m.key] === 2 ? "b-ok" : value[m.key] === 1 ? "b-info" : "b-muted"}`}>{LEVELS[value[m.key] || 0]}</span>}
   </div>)}</fieldset>;
+}
+
+const enderecoFoto = user => user?.temFoto ? `/api/admin/users/${user.id}/foto` : null;
+
+function FotoUsuario({ user, onSaved }) {
+  const url = `/api/admin/users/${user.id}/foto`;
+  const { foto, recarregarFoto } = useFotoPerfil(url);
+  return <div className="access-photo"><AvatarPerfil nome={user.nome || user.username} foto={foto} grande />
+    <EditarFotoPerfil url={url} foto={foto} onMudou={() => { recarregarFoto(); onSaved(); }} /></div>;
+}
+
+function AvatarUsuario({ user }) {
+  const { foto } = useFotoPerfil(enderecoFoto(user));
+  return <AvatarPerfil nome={user.nome || user.username} foto={foto} />;
 }
 
 function UserForm({ user, profiles, modules, onSaved }) {
@@ -44,6 +59,7 @@ function UserForm({ user, profiles, modules, onSaved }) {
   }
   return <Modal title={user ? "Editar usuário" : "Novo usuário"} size="md">
     <form className="access-form" onSubmit={save}>
+      {user && <FotoUsuario user={user} onSaved={onSaved} />}
       <label htmlFor="access-name">Nome de exibição<input id="access-name" value={form.nome} maxLength={120} onChange={e => set("nome", e.target.value)} autoComplete="name" /></label>
       <label htmlFor="access-user">Usuário de acesso<input id="access-user" required minLength={3} maxLength={60} value={form.username} autoComplete="off" onChange={e => set("username", e.target.value)} /></label>
       <div><label htmlFor="access-profile">Perfil</label><Select id="access-profile" value={profile} options={[...profiles.map(p => ({ value: String(p.id), label: p.name, hint: p.description })), { value: "custom", label: "Personalizado", hint: "Escolher os módulos só para este usuário" }]} onChange={pickProfile} /></div>
@@ -127,7 +143,7 @@ export default function Usuarios() {
       <div className="access-heading"><h2>Usuários do painel</h2><button className="btn" onClick={() => open(<UserForm profiles={allProfiles} modules={catalog.modules} onSaved={saved} />)}>＋ Novo usuário</button></div>
       <div className="access-filters"><input aria-label="Buscar usuários" placeholder="Buscar por nome ou usuário" value={search} onChange={e => setSearch(e.target.value)} /><Select value={status} onChange={setStatus} options={[{ value: "todos", label: "Todos os status" }, { value: "ativos", label: "Ativos" }, { value: "bloqueados", label: "Bloqueados" }]} /><Select value={profileFilter} onChange={setProfileFilter} options={[{ value: "todos", label: "Todos os perfis" }, ...allProfiles.map(p => ({ value: String(p.id), label: p.name })), { value: "custom", label: "Personalizado" }]} /></div>
       <div className="access-users">{list.map(u => <article className="access-user" key={u.id}>
-        <div><h3>{u.nome || u.username}{u.id === getSession()?.id && <small> · você</small>}</h3><span className="access-muted">{u.username}</span><div className="access-tags"><span className="chip">{u.profileName}</span><span className={`badge ${u.active ? "b-ok" : "b-danger"}`}>{u.active ? "Ativo" : "Bloqueado"}</span></div><p className="access-muted">Último acesso: {date(u.lastLoginAt)} · {u.sessions} sessão(ões)</p></div>
+        <div className="access-identity"><AvatarUsuario user={u} /><div><h3>{u.nome || u.username}{u.id === getSession()?.id && <small> · você</small>}</h3><span className="access-muted">{u.username}</span><div className="access-tags"><span className="chip">{u.profileName}</span><span className={`badge ${u.active ? "b-ok" : "b-danger"}`}>{u.active ? "Ativo" : "Bloqueado"}</span></div><p className="access-muted">Último acesso: {date(u.lastLoginAt)} · {u.sessions} sessão(ões)</p></div></div>
         <div className="access-actions"><button className="btn sec sm" disabled={busy} onClick={() => open(<UserForm user={u} profiles={allProfiles} modules={catalog.modules} onSaved={saved} />)}>Editar acesso</button><button className="btn ghost sm" disabled={busy} onClick={() => action(u.active ? "Bloquear usuário" : "Reativar usuário", `${u.nome || u.username}: ${u.active ? "o acesso será bloqueado e as sessões serão encerradas." : "poderá entrar novamente com a senha atual."}`, () => api.admin.updateUser(u.id, { active: !u.active }))}>{u.active ? "Bloquear" : "Reativar"}</button><button className="btn ghost sm" disabled={busy || !u.sessions} onClick={() => action("Encerrar sessões", `Todos os acessos abertos de ${u.username} serão encerrados.`, () => api.admin.revoke(u.id))}>Encerrar sessões</button></div>
       </article>)}</div>{!list.length && <p className="access-empty">Nenhum usuário encontrado com estes filtros.</p>}
     </section>}

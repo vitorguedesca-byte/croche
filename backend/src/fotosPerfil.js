@@ -14,6 +14,8 @@ export function criarFotosPerfil({ prisma }) {
   const acessos = [
     ["/api/portal/:key/perfil/foto", prisma.fotoPerfilAluna, req => ({ clientId: req.portalClient.id })],
     ["/api/admin/perfil/foto", prisma.fotoPerfilEquipe, req => ({ adminId: req.admin.id })],
+    // A administração coloca a foto por ela (Usuários e acessos). Só Admin: ver accessPolicy.
+    ["/api/admin/users/:userId/foto", prisma.fotoPerfilEquipe, req => ({ adminId: inteiro(req.params.userId) })],
   ];
 
   for (const [path, tabela, titular] of acessos) {
@@ -23,6 +25,7 @@ export function criarFotosPerfil({ prisma }) {
       const mime = imagemMime(dados);
       exigir(mime, "Envie uma foto em PNG, JPEG ou WebP.");
       const where = titular(req);
+      if (req.params.userId) exigir(await prisma.adminUser.count({ where: { id: where.adminId } }), "Usuário não encontrado.", 404);
       await tabela.upsert({ where, create: { ...where, dados, mime }, update: { dados, mime } });
       res.sendStatus(204);
     }));

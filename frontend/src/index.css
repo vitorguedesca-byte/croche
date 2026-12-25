@@ -395,7 +395,29 @@
   .bb-card.rm.on .bb-check{color:var(--danger)}
 
   /* Agenda calendar */
-  .agenda{display:grid;grid-template-columns:repeat(var(--cols,5),1fr);gap:.6rem}
+  /* SEMANA. As sete colunas só aparecem quando cabem com o nome da aluna
+     legível: quem decide é a largura do quadro, não a da janela, porque a
+     mesma agenda vive no painel largo e no portal estreito da instrutora. Sem
+     espaço, cada dia vira uma faixa, com as turmas lado a lado. */
+  .agenda-semana{container-type:inline-size}
+  .agenda{display:grid;grid-template-columns:minmax(0,1fr);gap:.6rem}
+  .agenda .day-col{display:grid;grid-template-columns:4.6rem minmax(0,1fr);gap:.4rem .7rem;align-items:start;min-width:0}
+  .agenda .day-h{margin:0;border:0;padding:.3rem 0;grid-row:span 2}
+  .agenda .col-feriado{margin:0}
+  .agenda .day-empty{padding:.6rem 0;text-align:left}
+  .day-slots{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(10rem,100%),1fr));gap:.5rem;align-items:start;min-width:0}
+  @container (min-width:54rem){
+    .agenda{grid-template-columns:repeat(7,minmax(0,1fr))}
+    .agenda .day-col{display:block;min-height:150px}
+    .agenda .day-h{border-bottom:1px solid var(--line);margin-bottom:.5rem;padding:.3rem}
+    .agenda .col-feriado{margin-bottom:.5rem}
+    .agenda .day-empty{text-align:center}
+    .day-slots{grid-template-columns:minmax(0,1fr)}
+  }
+  @container (max-width:26rem){
+    .agenda .day-col{grid-template-columns:minmax(0,1fr)}
+    .agenda .day-h{display:flex;align-items:baseline;gap:.5rem;text-align:left;padding:0}
+  }
   .day-col{background:var(--offwhite);border:1px solid var(--line);border-radius:12px;padding:.5rem;min-height:120px}
   .day-h{text-align:center;padding:.3rem;border-bottom:1px solid var(--line);margin-bottom:.5rem}
   .day-h b{display:block;font-family:'Fraunces',serif;font-size:1.1rem;color:var(--green-deep)}
@@ -700,7 +722,6 @@
     .dash-cols{grid-template-columns:1fr}
     .people-strip{grid-template-columns:1fr}
     .cfg-cols{column-count:1}
-    .agenda{grid-template-columns:1fr;}
     .month-grid{gap:3px}
     .m-cell{min-height:62px;padding:.25rem}
     .m-cell .m-ev,.m-cell .m-more{display:none}
@@ -1062,9 +1083,10 @@
   /* Visão de SEMANA: o cartão mostra a turma INTEIRA, então ele cresce.
      Coluna mais larga, nome maior e uma linha separando o horário da lista —
      o objetivo é ler quem está na turma sem precisar abrir a turma. */
-  .agenda .day-col{min-height:150px;padding:.55rem}
-  .agenda .slot{padding:.6rem .65rem;margin-bottom:.55rem}
+  .agenda .day-col{padding:.55rem}
+  .agenda .slot{padding:.6rem .55rem;margin-bottom:0;min-width:0}
   .agenda .slot .t{font-size:.9rem}
+  .agenda .slot .n{white-space:normal}
   /* max-height: turma muito cheia rola dentro do próprio cartão (~12 alunas)
      em vez de esticar a semana inteira e desalinhar as colunas. */
   .agenda .sc-roster.sc-todos{gap:.26rem;margin-top:.45rem;padding-top:.4rem;border-top:1px dashed var(--line);max-height:16rem;overflow-y:auto}
