@@ -80,8 +80,19 @@ model Client {
   madrinhaEnvios MadrinhaEnvio[]
   fotoPerfil FotoPerfilAluna?
   aceites    AceiteTermos[]
+  convite    ConviteAluna?
 
   @@index([cpf, unit])
+}
+
+/* O código de convite de cada aluna (27/12/2026). Nasce na primeira vez que ela
+   abre o convite no portal, ou quando a escola pede. Regras em src/convites.js. */
+model ConviteAluna {
+  id        Int      @id @default(autoincrement())
+  clientId  Int      @unique
+  client    Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  codigo    String   @unique @db.VarChar(20)
+  createdAt DateTime @default(now())
 }
 
 /* Aula de PRESENTE dada pela ADMIN na ficha da aluna (Vitor, 05/10/2026).
@@ -154,7 +165,7 @@ model MonthlyPrice {
   client      Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
   competencia String   @db.VarChar(7) // 'YYYY-MM'
   amountCents Int
-  // De onde veio: "desconto" | "promocao" | "reajuste" | "ajuste"
+  // De onde veio: "desconto" | "promocao" | "reajuste" | "ajuste" | "voucher" | "pacote" | "convite"
   origem      String   @default("ajuste") @db.VarChar(20)
   motivo      String?  @db.VarChar(200) // o porquê, escrito pela Inêz — aparece na ficha
   createdAt   DateTime @default(now())
@@ -950,6 +961,12 @@ model Voucher {
   fim               String?  @db.VarChar(10) // 'YYYY-MM-DD' — vale até (inclusive)
   limiteUsos        Int?     // "os X primeiros"; null = sem limite
   ativo             Boolean  @default(true) // pausar sem apagar
+  /* true só na campanha "Convite de aluna": o código é o de cada aluna
+     (ConviteAluna), e a matrícula da convidada dá conviteDescontoCents de
+     desconto a quem convidou. */
+  convite              Boolean @default(false)
+  conviteDescontoCents Int     @default(2000)
+  convitesPorAluna     Int     @default(1)
   criadoPor         String?  @db.VarChar(60)
   createdAt         DateTime @default(now())
   usos              VoucherUso[]
@@ -976,8 +993,14 @@ model VoucherUso {
   meses         String   @default("[]") @db.VarChar(2000)
   premioEntregueAt String? @db.VarChar(10)
   confirmadoAt  String?  @db.VarChar(10)
+  // Convite: a aluna que convidou e o desconto que ela ganhou com a matrícula
+  conviteClientId Int?
+  recompensaEm    String? @db.VarChar(10) // 'YYYY-MM-DD' em que o desconto foi dado
+  recompensaComp  String? @db.VarChar(7)  // mês da mensalidade com desconto
+  recompensaCents Int?
   createdAt     DateTime @default(now())
 
+  @@index([conviteClientId])
   @@index([voucherId])
   @@index([clientId])
   @@index([bookingId])

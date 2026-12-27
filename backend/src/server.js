@@ -85,6 +85,7 @@ import {
 } from "./feriados.js";
 import { padronizarNome } from "./nomes.js";
 import { criarMadrinhas } from "./madrinha.js";
+import { criarConvites } from "./convites.js";
 import { classificarFicha } from "./classificaFicha.js";
 import { criarGradeContinua } from "./gradeContinua.js";
 import {
@@ -2854,7 +2855,7 @@ app.post(
       });
       /* Funil: a lead ganha a ficha e a origem da visita (UTM que o site
          guardou). Falhar aqui não pode derrubar a reserva — o Pix vem a seguir. */
-      if (client) registrarLeadDoSite(client, { utm: b.utm, unit, sessao: b.sessao }).catch((e) => console.warn("[funil site]", e.message));
+      if (client) registrarLeadDoSite(client, { utm: b.utm, unit, sessao: b.sessao }).then(() => marcarLeadDoConvite(client, voucher)).catch((e) => console.warn("[funil site]", e.message));
     }
 
     // compatibilidade: sem replicação, devolve a marcação criada (como antes)
@@ -4520,7 +4521,35 @@ async function jaUsouVoucher(voucherId, { clientId, cpf }, db = prisma) {
 
 async function buscarVoucher(codigo) {
   const c = normalizarCodigo(codigo);
-  return c ? prisma.voucher.findUnique({ where: { codigo: c } }) : null;
+  if (!c) return null;
+  const v = await prisma.voucher.findUnique({ where: { codigo: c } });
+  // O código interno do convite não vale: quem vale é o de cada aluna.
+  if (v) return v.convite ? null : v;
+  return convites.voucherDoConvite(c);
+}
+
+const convites = criarConvites({
+  prisma, hoje: () => todayISO(), somarComp, nomeMes, fmtDia: (d) => fmtDiaBR(d), moeda: (v) => moedaBR(v),
+  valorDaCompetencia, aplicarValorNaCompetencia, anotarNaFicha, conciliarUsos: conciliarUsosVoucher,
+  // já fez matrícula, já foi aluna ou já pagou uma aula avulsa, em qualquer unidade
+  jaEhAluna: (c) => jaFezMatricula(c) || ehExAluna(c),
+});
+app.use(convites.router);
+const dispararConvites = () => convites.rodada().catch((e) => console.warn("[convite]", e.message));
+setInterval(dispararConvites, 30 * 60 * 1000);
+setTimeout(dispararConvites, 50_000);
+
+/* A lead que veio por convite sai do funil como indicação, com o nome de quem
+   convidou. O código é prova melhor da origem do que a UTM da visita. */
+async function marcarLeadDoConvite(client, v) {
+  if (!v?.conviteDe || !client) return;
+  try {
+    const detalhe = `Convite de ${v.conviteDe.name}`.slice(0, 200);
+    const lead = await prisma.lead.findUnique({ where: { clientId: client.id } });
+    if (!lead || lead.origemDetalhe === detalhe) return;
+    await prisma.lead.update({ where: { id: lead.id }, data: { origem: "indicacao", origemDetalhe: detalhe } });
+    await eventoLead(lead.id, "sistema", `🤝 ${detalhe} (código ${v.codigo}).`);
+  } catch (e) { console.warn("[convite] lead:", e.message); }
 }
 
 /* Confere sem reservar: é o que a tela mostra ao tocar em "Aplicar". */
@@ -4529,6 +4558,7 @@ async function conferirVoucher(v, { contexto, freq, unidade, clientId, cpf, hoje
   const usados = v ? await contarUsosVoucher(v.id) : 0;
   const motivo = motivoRecusa(v, { hoje, usados, contexto, freq, unidade });
   if (motivo) throw erroVoucher(motivo, v ? 409 : 404);
+  await convites.conferirConvite(v, { clientId, cpf });
   if (await jaUsouVoucher(v.id, { clientId, cpf }))
     throw erroVoucher("Você já usou este código — cada pessoa usa uma vez. 💚");
   return { usados };
@@ -4542,9 +4572,13 @@ async function reservarUsoVoucher(v, regra, dados) {
     const usados = await contarUsosVoucher(v.id, tx);
     const motivo = motivoRecusa(v, { hoje: todayISO(), usados, ...regra });
     if (motivo) throw erroVoucher(motivo);
+    await convites.conferirConvite(v, { clientId: dados.clientId, cpf: dados.cpf }, tx);
     if (await jaUsouVoucher(v.id, { clientId: dados.clientId, cpf: dados.cpf }, tx))
       throw erroVoucher("Você já usou este código — cada pessoa usa uma vez. 💚");
-    return tx.voucherUso.create({ data: { ...dados, voucherId: v.id, status: "reservado" } });
+    return tx.voucherUso.create({ data: {
+      ...dados, voucherId: v.id, status: "reservado",
+      ...(v.conviteDe ? { conviteClientId: v.conviteDe.id, resumo: `${v.descricao}: ${dados.resumo}`.slice(0, 300) } : {}),
+    } });
   });
 }
 
@@ -5174,7 +5208,8 @@ async function resumoCampanha(v) {
 
 // ---------- rotas do painel ----------
 app.get("/api/vouchers", wrap(async (_req, res) => {
-  const lista = await prisma.voucher.findMany({ orderBy: { createdAt: "desc" } });
+  // O convite de aluna tem tela própria (Convites de alunas)
+  const lista = await prisma.voucher.findMany({ where: { convite: false }, orderBy: { createdAt: "desc" } });
   for (const v of lista) await conciliarUsosVoucher(v.id);
   res.json(await Promise.all(lista.map(resumoCampanha)));
 }));
@@ -5190,7 +5225,7 @@ app.post("/api/vouchers", wrap(async (req, res) => {
 
 app.patch("/api/vouchers/:id", wrap(async (req, res) => {
   const atual = await prisma.voucher.findUnique({ where: { id: Number(req.params.id) } });
-  if (!atual) return res.status(404).json({ error: "Campanha não encontrada." });
+  if (!atual || atual.convite) return res.status(404).json({ error: "Campanha não encontrada." });
   const { erro, dados } = limparCampanha({ ...atual, planos: planosDe(atual), ...req.body }, { hoje: todayISO() });
   if (erro) return res.status(400).json({ error: erro });
   if (dados.codigo !== atual.codigo) {
@@ -5215,7 +5250,7 @@ app.delete("/api/vouchers/:id", wrap(async (req, res) => {
   const id = Number(req.params.id);
   if (await prisma.voucherUso.count({ where: { voucherId: id } }))
     return res.status(409).json({ error: "Esta campanha já foi usada e o histórico precisa ficar. Use “Pausar” para ninguém mais usar." });
-  await prisma.voucher.delete({ where: { id } });
+  await prisma.voucher.deleteMany({ where: { id, convite: false } });
   res.json({ ok: true });
 }));
 
@@ -5281,6 +5316,7 @@ app.post("/api/vouchers/usos/:id/cancelar", wrap(async (req, res) => {
   const uso = await prisma.voucherUso.findUnique({ where: { id: Number(req.params.id) } });
   if (!uso) return res.status(404).json({ error: "Uso não encontrado." });
   if (uso.status === "cancelado") return res.json({ ok: true, meses: [] });
+  if (uso.recompensaEm) return res.status(409).json({ error: "Este convite já virou matrícula e desconto. Para mudar o desconto, ajuste a mensalidade na ficha de quem convidou." });
   let meses;
   try { meses = await cancelarUsoVoucher(uso); }
   catch (e) { return res.status(Number(e.code) || 500).json({ error: e.message }); }
@@ -5645,7 +5681,7 @@ async function estimarMensalidades(hoje, ate) {
 app.use(criarGestaoFinanceira({ prisma, carregarVendas, estimarMensalidades }));
 const aulasMinistradas = criarAulasMinistradas({ prisma, feriadoNoDia, duracaoAulaMin: () => SETTINGS.duracaoAulaMin });
 app.use(aulasMinistradas.router);
-app.use(criarBeneficios({ prisma }));
+app.use(criarBeneficios({ prisma, emDia: mensalidadeEmDia }));
 app.use(criarFotosPerfil({ prisma }));
 app.use(criarCadastroAluna({ prisma, registrarEvento: eventosAluna.registrar }));
 app.use(criarRecibos({ prisma }));
@@ -7518,6 +7554,7 @@ async function converterEmMensalista(client, { weeklyFreq, slotId, slotIds, bill
   }
   try { invoice = await gerarMensalidade(atualizado.id, proximaComp); }
   catch (e) { console.warn(`[conversao] ${atualizado.name}: ${e.message}`); }
+  setImmediate(dispararConvites); // veio por convite? quem convidou já ganha o desconto
 
   return {
     client: safeClient(atualizado),
@@ -9991,6 +10028,7 @@ async function handleWaMessage(msg) {
 
     const { booking, extras, extraSlots } = await createWaBooking(client, slot, { weeklyFreq: freq, extraSlotIds, pagamento: cupom?.pagamento });
     if (cupom) await prisma.voucherUso.update({ where: { id: cupom.uso.id }, data: { bookingId: booking.id } });
+    if (cupom) marcarLeadDoConvite(client, cupom.v);
 
     /* O código zerou o pagamento: sem Pix. A vaga é confirmada na hora e a
        mensagem de confirmação de sempre (avisarMatriculaConfirmada) fecha a

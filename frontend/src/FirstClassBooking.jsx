@@ -85,6 +85,7 @@ function PtAgenda({ available, value, onPick }) {
 
    3x e 4x por semana só existem no fixo (23/09/2026). */
 function EscolhaDePlano({
+  experimental = false,
   modalidade,
   setModalidade,
   tipo,
@@ -219,7 +220,7 @@ function EscolhaDePlano({
         </div>
       )}
 
-      {modalidade === "avulso" && (
+      {modalidade === "avulso" && !experimental && (
         <div className="pt-hint" style={{ marginTop: ".4rem", color: "var(--terracota)" }}>
           🧺 <b>Aula avulsa:</b> você paga {money(valorAvulsa)} hoje referente a esta aula. Não há cobrança de taxa de matrícula nem mensalidade recorrente.
         </div>
@@ -592,6 +593,7 @@ export default function FirstClassBooking({ onBack, fromSite }) {
               <li aria-current={stepNum === 4 ? "step" : undefined} className={`pt-step ${stepNum >= 4 ? "on" : ""}`}>4 · {isAvulso ? "Opção e pagamento" : "Plano e pagamento"}</li>
             </ol>
           )}
+          {codigo && ["unit", "cal1", "dados"].includes(step) && <p className="pt-hint">Seu código <b>{codigo}</b> entra na última etapa, antes de confirmar.</p>}
         </div>
 
         {/* 1 · UNIDADE */}
@@ -685,6 +687,13 @@ export default function FirstClassBooking({ onBack, fromSite }) {
                 <p style={{ margin: ".35rem 0" }}>
                   A sua primeira aula já está inclusa. Se decidir não continuar depois dela, devolvemos a mensalidade inteira — só a taxa de matrícula não volta.
                 </p>
+              </>) : voucher?.aulaExperimental ? (<>
+                <p style={{ fontSize: "1.05rem", fontWeight: 700, color: "var(--green-deep)" }}>
+                  🧶 Aula experimental: {total > 0 ? money(total) : "grátis com o seu código"}
+                </p>
+                <p style={{ margin: ".35rem 0" }}>
+                  Você conhece a escola em uma aula, sem taxa de matrícula nem mensalidade. Se não puder vir, avise com antecedência pelo WhatsApp.
+                </p>
               </>) : (<>
                 <p style={{ fontSize: "1.05rem", fontWeight: 700, color: "var(--terracota)" }}>
                   🧺 Aula Avulsa — {money(valorAvulsa)}
@@ -727,6 +736,7 @@ export default function FirstClassBooking({ onBack, fromSite }) {
                 // trocar de plano muda quantos horários ela escolhe: recomeça a escolha
                 onModalidadeChange={() => setExtras([])}
                 valorAvulsa={valorAvulsa}
+                experimental={!!voucher?.aulaExperimental}
                 valorDoPlano={valorPlano}
                 // com código que isenta a matrícula, os textos do plano já saem sem a taxa
                 taxa={taxaHoje}

@@ -20,7 +20,10 @@ function urlPublica(value, max, label) {
   return url;
 }
 
-export function criarBeneficios({ prisma }) {
+const BLOQUEADO = "Cartão bloqueado por atraso na mensalidade.";
+
+// `emDia(clientId)`: sem mensalidade vencida em aberto (a mesma conta da reposição).
+export function criarBeneficios({ prisma, emDia }) {
   const router = Router();
   const segredo = randomBytes(32);
   const assinatura = (clientId, instante, p) => createHmac("sha256", segredo)
@@ -115,6 +118,7 @@ export function criarBeneficios({ prisma }) {
         db.parceiroBeneficio.findFirst({ where: { id, ativo: true }, select: parceiroPortal }),
       ]);
       exigir(elegivel(aluna) && clube?.ativo && parceiro, "O benefício não está disponível.", 403);
+      exigir(await emDia(clientId, db), BLOQUEADO, 403);
       exigir(consulta === assinatura(clientId, conferidoEm, parceiro), "As condições mudaram. Atualize o cartão antes de confirmar.", 409);
       const dados = { clientId, parceiroId: id, parceiro: parceiro.nome, unidade: aluna.unit || "", beneficio: parceiro.beneficio, regras: parceiro.regras, consulta };
       await db.usoBeneficio.createMany({ data: [dados], skipDuplicates: true });
@@ -143,6 +147,8 @@ export function criarBeneficios({ prisma }) {
   router.get(portal, rota(async (req, res) => {
     const clube = await config(prisma);
     if (!clube?.ativo || !elegivel(req.portalClient)) return res.json({ ativo: false });
+    // Volta sozinho: a conta é refeita a cada consulta, e a baixa do Pix já a muda.
+    if (!(await emDia(req.portalClient.id))) return res.json({ ativo: false, bloqueado: true });
     const parceiros = await prisma.parceiroBeneficio.findMany({ where: { ativo: true }, select: parceiroPortal, orderBy: { nome: "asc" } });
     const agora = new Date();
     const conferidoEm = agora.toISOString();

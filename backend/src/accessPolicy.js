@@ -57,7 +57,7 @@ export function requirement(method, path) {
   if (path.startsWith("/api/relatorios/")) return [["relatorios", 1]];
   if (path.startsWith("/api/wa/")) return [["whatsapp", level]];
   if (path.startsWith("/api/funil")) return [["funil", level]];
-  if (/^\/api\/vouchers(\/|$)/.test(path) || /^\/api\/clients\/\d+\/voucher(\/previa)?$/.test(path)) return [["campanhas", level]];
+  if (/^\/api\/(vouchers|convites)(\/|$)/.test(path) || /^\/api\/clients\/\d+\/voucher(\/previa)?$/.test(path)) return [["campanhas", level]];
   /* Preços, chave Pix, unidades e horários são só do Admin: a tela de
      Configurações não aparece nem responde para instrutoras e equipe. O módulo
      "configuracoes" governa apenas os feriados, que se marcam na agenda. */

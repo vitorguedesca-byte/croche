@@ -52,6 +52,7 @@ test("consulta do cartão não conta como uso e confirmação exige matrícula e
   const client = { id: 4, name: "Joana", status: "ativo", plan: "mensalista", unit: "Ipatinga" };
   const parceiro = { id: 8, nome: "Loja A", beneficio: "10%", regras: "À vista" };
   const usos = new Map();
+  let emDia = true;
   const prisma = {
     client: { findUnique: async () => client },
     clubeBeneficios: { findUnique: async () => ({ ativo: true }) },
@@ -66,7 +67,7 @@ test("consulta do cartão não conta como uso e confirmação exige matrícula e
     $transaction: fn => fn(prisma),
   };
   const app = express();
-  app.use(express.json(), (req, res, next) => { req.portalClient = client; next(); }, criarBeneficios({ prisma }));
+  app.use(express.json(), (req, res, next) => { req.portalClient = client; next(); }, criarBeneficios({ prisma, emDia: async () => emDia }));
   const http = app.listen(0, "127.0.0.1");
   await once(http, "listening");
   t.after(() => http.close());
@@ -84,6 +85,15 @@ test("consulta do cartão não conta como uso e confirmação exige matrícula e
   parceiro.beneficio = "15%";
   assert.equal((await registrar()).status, 409);
   assert.equal([...usos.values()][0].beneficio, "10%");
+  // Mensalidade vencida: o cartão bloqueia na consulta e no uso, e volta com o pagamento.
+  parceiro.beneficio = "10%";
+  emDia = false;
+  assert.deepEqual(await (await fetch(path)).json(), { ativo: false, bloqueado: true });
+  const recusa = await registrar();
+  assert.equal(recusa.status, 403);
+  assert.match((await recusa.json()).error, /bloqueado por atraso/);
+  emDia = true;
+  assert.equal((await (await fetch(path)).json()).ativo, true);
   client.status = "cancelado";
   assert.equal((await registrar()).status, 403);
 });

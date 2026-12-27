@@ -1,0 +1,16 @@
+.convite-aluna { display: grid; gap: .75rem; }
+.convite-aluna h2 { color: var(--green-deep); font-size: 1.25rem; }
+.convite-aluna small { color: var(--muted); }
+.convite-codigo {
+  display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .2rem .8rem;
+  padding: .7rem .9rem; border: 1px dashed var(--green-deep); border-radius: .7rem; background: #f1f6ec;
+}
+.convite-codigo span { color: var(--muted); font-size: .88rem; overflow-wrap: anywhere; }
+.convite-codigo strong { color: var(--green-deep); font-size: 1.3rem; letter-spacing: .06em; user-select: all; overflow-wrap: anywhere; }
+.convite-acoes { display: flex; flex-wrap: wrap; gap: .55rem; }
+.convite-acoes .btn { flex: 1 1 11rem; justify-content: center; text-decoration: none; }
+.convite-lista { list-style: none; margin: 0; padding: 0; display: grid; gap: .5rem; }
+.convite-lista li { display: grid; gap: .1rem; padding-block-start: .5rem; border-block-start: 1px solid var(--line); }
+.convite-lista span { color: var(--muted); font-size: .9rem; }
+.convite-gerado { display: grid; gap: .6rem; justify-items: start; }
+.convite-gerado .convite-codigo { inline-size: 100%; }

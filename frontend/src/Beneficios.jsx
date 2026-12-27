@@ -123,7 +123,29 @@ function NomeTitular({ nome, id }) {
   </span>;
 }
 
-export function CartaoBeneficios({ portalKey, titular }) {
+/* Mensalidade vencida: o cartão continua na tela, apagado e sem abrir, com o
+   motivo e o caminho para regularizar. */
+function CartaoBloqueado({ url, titular, onRegularizar }) {
+  return <section className="pt-fidelity pt-fidelity-bloqueado" aria-label={tituloCartao}>
+    <div className="pt-fidelity-trigger">
+      <span className="pt-fidelity-cover">
+        <span className="pt-fidelity-peek">
+          <span className="pt-fidelity-brand">Fios que Curam</span>
+          <strong>{tituloCartao}</strong>
+        </span>
+        <Arte url={url + "/arte"} titulo="" className="pt-fidelity-preview-art" silenciosa />
+        {titular && <NomeTitular nome={titular} />}
+        <strong className="pt-fidelity-faixa">Cartão bloqueado por atraso na mensalidade</strong>
+      </span>
+    </div>
+    <div className="pt-fidelity-regularizar">
+      <p>Assim que o pagamento for confirmado, o cartão volta a valer.</p>
+      <button type="button" className="btn" onClick={onRegularizar}>Regularizar mensalidade</button>
+    </div>
+  </section>;
+}
+
+export function CartaoBeneficios({ portalKey, titular, bloqueado = false, onRegularizar }) {
   const url = "/api/portal/" + encodeURIComponent(portalKey) + "/beneficios";
   const [aberto, setAberto] = useState(false);
   const painelId = useId();
@@ -154,6 +176,7 @@ export function CartaoBeneficios({ portalKey, titular }) {
     };
   }, [fechar]);
 
+  if (bloqueado) return <CartaoBloqueado url={url} titular={titular} onRegularizar={onRegularizar} />;
   return <section className="pt-fidelity" aria-label={tituloCartao}>
     <button className="pt-fidelity-trigger" type="button" aria-label="Abrir cartão de benefícios" aria-describedby={titular ? titularId : undefined} aria-haspopup="dialog" aria-expanded={aberto} aria-controls={painelId} onClick={abrir}>
       <span className="pt-fidelity-cover">
@@ -190,7 +213,8 @@ function CartaoAoVivo({ url }) {
   return <>
     {carregando && <p role="status">Consultando matrícula…</p>}
     {!carregando && erro && <p role="alert">Não foi possível confirmar a matrícula. Tente atualizar novamente.</p>}
-    {!carregando && !erro && !data?.ativo && <p role="status">Cartão indisponível para esta matrícula.</p>}
+    {!carregando && !erro && data?.bloqueado && <p role="alert"><strong>Cartão bloqueado por atraso na mensalidade.</strong> Regularize a mensalidade para voltar a usar.</p>}
+    {!carregando && !erro && !data?.ativo && !data?.bloqueado && <p role="status">Cartão indisponível para esta matrícula.</p>}
     {!carregando && data?.ativo && !valido && <p role="status">Consulta vencida. Atualize a validade para apresentar o cartão.</p>}
     {valido && <div className="op-cartao-ao-vivo">
       <div className="pt-fidelity-pass">

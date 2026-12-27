@@ -134,7 +134,7 @@ export function createAccessControl({ prisma, isPublicApi, now = Date.now }) {
   router.get("/api/admin/access-catalog", (_req, res) => res.json({ modules: MODULES, builtinProfiles: BUILTIN_PROFILES }));
   router.get("/api/admin/users", route(async (_req, res) => {
     const list = await prisma.adminUser.findMany({ include: { profile: true, fotoPerfil: { select: { adminId: true } } }, orderBy: { createdAt: "asc" } });
-    res.json(list.map(u => ({ ...safeUser(u), temFoto: !!u.fotoPerfil, sessions: [...sessions.values()].filter(s => s.userId === u.id && s.version === u.sessionVersion && now() - s.issuedAt < MAX_SESSION_MS).length })));
+    res.json(list.map(u => ({ ...safeUser(u), valorAulaCentavos: u.valorAulaCentavos, temFoto: !!u.fotoPerfil, sessions: [...sessions.values()].filter(s => s.userId === u.id && s.version === u.sessionVersion && now() - s.issuedAt < MAX_SESSION_MS).length })));
   }));
   router.post("/api/admin/users", route(async (req, res) => {
     const identity = parseIdentity(req.body);

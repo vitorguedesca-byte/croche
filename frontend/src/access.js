@@ -2,7 +2,7 @@ import { canAccess, getSession } from "./api.js";
 export const VIEW_MODULE = {
   dashboard: "dashboard", agenda: "agenda", marcacoes: "agenda", clientes: "alunos", aniversariantes: "alunos", madrinhas: "alunos",
   funil: "funil", disparo: "whatsapp", financeiro: "financeiro", mensalistas: "financeiro", recebimentos: "financeiro", "gestao-financeira": "financeiro",
-  "rel-vendas": "relatorios", "rel-vagas": "relatorios", "rel-presentes": "relatorios", "rel-campanhas": "relatorios", "rel-contatos": "relatorios", "rel-termos": "alunos", campanhas: "campanhas",
+  "rel-vendas": "relatorios", "rel-vagas": "relatorios", "rel-presentes": "relatorios", "rel-campanhas": "relatorios", "rel-contatos": "relatorios", "rel-termos": "alunos", campanhas: "campanhas", convites: "campanhas",
   depoimentos: "depoimentos", config: "configuracoes",
 };
 export function canView(view) {

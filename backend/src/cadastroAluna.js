@@ -9,10 +9,10 @@ import { padronizarNome } from "./nomes.js";
 import { bindPortalBookingScope, bookingWhere, phoneKey } from "./portalBookingScope.js";
 import { dia, exigir, hojeBR, rota, texto } from "./operacao.js";
 
-/* Data da última atualização entre termos.html (14/08) e privacidade.html (21/09).
+/* Data da última atualização entre termos.html (27/12) e privacidade.html (21/09).
    Mudou o texto? Troque aqui: todas as alunas confirmam a versão nova no
    próximo acesso, e o aceite anterior continua guardado. */
-export const TERMOS_VERSAO = "2026-09-21";
+export const TERMOS_VERSAO = "2026-12-27";
 
 const digitos = value => String(value || "").replace(/\D/g, "");
 // Atrás do proxy, req.ip é o endereço dele; o da aluna vem no cabeçalho.

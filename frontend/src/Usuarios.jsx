@@ -4,6 +4,7 @@ import { Select, Modal, useModal } from "./ui.jsx";
 import { useStore } from "./store.jsx";
 import { toast, confirmModal } from "./toast.jsx";
 import { AvatarPerfil, EditarFotoPerfil, useFotoPerfil } from "./FotoPerfil.jsx";
+import { centavos, moeda } from "./operacao.jsx";
 import "./acessos.css";
 
 const date = v => v ? new Date(v).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo", dateStyle: "short", timeStyle: "short" }) : "Ainda não entrou";
@@ -36,6 +37,7 @@ function AvatarUsuario({ user }) {
 function UserForm({ user, profiles, modules, onSaved }) {
   const { close } = useModal();
   const [form, setForm] = useState({ username: user?.username || "", nome: user?.nome || "", password: "", role: user?.role || "instrutora", profileId: user?.profileId || null, permissions: user?.custom ? user.permissions : null, active: user?.active ?? true });
+  const [valorAula, setValorAula] = useState(user?.valorAulaCentavos ? (user.valorAulaCentavos / 100).toFixed(2).replace(".", ",") : "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const set = (key, value) => setForm(f => ({ ...f, [key]: value }));
@@ -53,7 +55,11 @@ function UserForm({ user, profiles, modules, onSaved }) {
       const body = { ...form };
       if (user && !body.password) delete body.password;
       if (profile !== "custom") delete body.permissions;
-      await (user ? api.admin.updateUser(user.id, body) : api.admin.addUser(body));
+      // Confere o valor antes de gravar o acesso: um erro aqui não deixa nada pela metade.
+      const valor = form.role === "instrutora" && valorAula.trim() ? centavos(valorAula) : null;
+      if (valor !== null && valor <= 0) throw new Error("Informe um valor por aula maior que zero.");
+      const salvo = await (user ? api.admin.updateUser(user.id, body) : api.admin.addUser(body));
+      if (valor !== null && valor !== user?.valorAulaCentavos) await api.operacao("PUT", `/api/aulas-ministradas/valores/${salvo.id}`, { centavos: valor });
       close(); await onSaved(); toast(user ? "Acesso atualizado." : "Usuário criado.", "ok");
     } catch (e) { setError(e.message); } finally { setBusy(false); }
   }
@@ -66,6 +72,10 @@ function UserForm({ user, profiles, modules, onSaved }) {
       {form.role === "admin" ? <p className="access-note">Admin pode realizar todas as ações, inclusive gerenciar usuários e perfis.</p>
         : profile === "custom" ? <ModulePermissions modules={modules} value={form.permissions || {}} onChange={v => set("permissions", v)} />
         : chosen && <ModulePermissions modules={modules} value={chosen.permissions} legend={`Módulos do perfil ${chosen.name}`} />}
+      {form.role === "instrutora" && <>
+        <label htmlFor="access-valor">Valor por aula (R$)<input id="access-valor" inputMode="decimal" placeholder="0,00" value={valorAula} onChange={e => setValorAula(e.target.value)} autoComplete="off" /></label>
+        <p className="access-muted">Quanto esta instrutora recebe por aula dada. Cada uma pode ter um valor, e só o Admin vê. Mudar o valor não altera as aulas que já têm valor.</p>
+      </>}
       {profile === "custom" && <p className="access-muted">Valores, vencimentos e pagamentos exigem também edição em Financeiro. Relatórios mostram valores financeiros.</p>}
       <label htmlFor="access-pass">{user ? "Nova senha (deixe vazia para manter)" : "Senha inicial"}<input id="access-pass" type="password" autoComplete="new-password" value={form.password} required={!user} minLength={8} onChange={e => set("password", e.target.value)} /></label>
       <p className="access-muted">Mínimo de 8 caracteres. A troca de senha encerra as sessões abertas.</p>
@@ -143,7 +153,7 @@ export default function Usuarios() {
       <div className="access-heading"><h2>Usuários do painel</h2><button className="btn" onClick={() => open(<UserForm profiles={allProfiles} modules={catalog.modules} onSaved={saved} />)}>＋ Novo usuário</button></div>
       <div className="access-filters"><input aria-label="Buscar usuários" placeholder="Buscar por nome ou usuário" value={search} onChange={e => setSearch(e.target.value)} /><Select value={status} onChange={setStatus} options={[{ value: "todos", label: "Todos os status" }, { value: "ativos", label: "Ativos" }, { value: "bloqueados", label: "Bloqueados" }]} /><Select value={profileFilter} onChange={setProfileFilter} options={[{ value: "todos", label: "Todos os perfis" }, ...allProfiles.map(p => ({ value: String(p.id), label: p.name })), { value: "custom", label: "Personalizado" }]} /></div>
       <div className="access-users">{list.map(u => <article className="access-user" key={u.id}>
-        <div className="access-identity"><AvatarUsuario user={u} /><div><h3>{u.nome || u.username}{u.id === getSession()?.id && <small> · você</small>}</h3><span className="access-muted">{u.username}</span><div className="access-tags"><span className="chip">{u.profileName}</span><span className={`badge ${u.active ? "b-ok" : "b-danger"}`}>{u.active ? "Ativo" : "Bloqueado"}</span></div><p className="access-muted">Último acesso: {date(u.lastLoginAt)} · {u.sessions} sessão(ões)</p></div></div>
+        <div className="access-identity"><AvatarUsuario user={u} /><div><h3>{u.nome || u.username}{u.id === getSession()?.id && <small> · você</small>}</h3><span className="access-muted">{u.username}</span><div className="access-tags"><span className="chip">{u.profileName}</span><span className={`badge ${u.active ? "b-ok" : "b-danger"}`}>{u.active ? "Ativo" : "Bloqueado"}</span></div>{u.role === "instrutora" && <p className="access-muted">Valor por aula: <strong>{u.valorAulaCentavos ? moeda(u.valorAulaCentavos) : "ainda não definido"}</strong></p>}<p className="access-muted">Último acesso: {date(u.lastLoginAt)} · {u.sessions} sessão(ões)</p></div></div>
         <div className="access-actions"><button className="btn sec sm" disabled={busy} onClick={() => open(<UserForm user={u} profiles={allProfiles} modules={catalog.modules} onSaved={saved} />)}>Editar acesso</button><button className="btn ghost sm" disabled={busy} onClick={() => action(u.active ? "Bloquear usuário" : "Reativar usuário", `${u.nome || u.username}: ${u.active ? "o acesso será bloqueado e as sessões serão encerradas." : "poderá entrar novamente com a senha atual."}`, () => api.admin.updateUser(u.id, { active: !u.active }))}>{u.active ? "Bloquear" : "Reativar"}</button><button className="btn ghost sm" disabled={busy || !u.sessions} onClick={() => action("Encerrar sessões", `Todos os acessos abertos de ${u.username} serão encerrados.`, () => api.admin.revoke(u.id))}>Encerrar sessões</button></div>
       </article>)}</div>{!list.length && <p className="access-empty">Nenhum usuário encontrado com estes filtros.</p>}
     </section>}

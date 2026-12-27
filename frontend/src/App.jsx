@@ -13,6 +13,7 @@ import Config from "./Config.jsx";
 import Disparo from "./Disparo.jsx";
 import Madrinhas from "./Madrinhas.jsx";
 import Campanhas, { CampanhaForm } from "./Campanhas.jsx";
+import Convites from "./Convites.jsx";
 import Funil, { LeadForm } from "./Funil.jsx";
 import { exportBookingsCsv } from "./exports.js";
 import ClientPortal from "./ClientPortal.jsx";
@@ -62,6 +63,7 @@ const NAV = [
   { view: "disparo", grupoMenu: "relacionamento", ic: "📣", label: "Disparo WhatsApp" },
   { view: "beneficios", grupoMenu: "relacionamento", ic: "🎫", label: "Cartão de benefícios" },
   { view: "campanhas", grupoMenu: "relacionamento", ic: "🎟️", label: "Campanhas e códigos" },
+  { view: "convites", grupoMenu: "relacionamento", ic: "🤝", label: "Convites de alunas" },
   { view: "financeiro", grupoMenu: "financeiro", ic: "💰", label: "Financeiro" },
   { view: "gestao-financeira", grupoMenu: "financeiro", ic: "🧾", label: "Contas e caixa" },
   { view: "central-relatorios", grupoMenu: "relatorios", ic: "📑", label: "Central de relatórios" },
@@ -100,6 +102,7 @@ const TITLES = {
   "rel-termos": ["Aceite dos termos", "Quem já confirmou os Termos de Uso e a Política de Privacidade"],
   "rel-campanhas": ["Relatório de campanhas", "Usos dos códigos, desistências, alunas novas, valores e pacote — por campanha"],
   campanhas:    ["Campanhas e códigos", "Vouchers de promoção: isenção, desconto, aula experimental e prêmios"],
+  convites:     ["Convites de alunas", "Código de cada aluna, quem veio por convite e o desconto de quem convidou"],
   depoimentos:  ["Depoimentos",   "Gerencie os depoimentos exibidos no site"],
   acessos:      ["Usuários e acessos", "Usuários, perfis, permissões e histórico"],
   perfil:       ["Perfil", "Preferências deste aparelho"],
@@ -310,6 +313,7 @@ export default function App() {
     "rel-campanhas": RelatorioCampanhas,
     "rel-contatos": RelatorioAlunosLeads,
     campanhas: Campanhas,
+    convites: Convites,
     depoimentos: Depoimentos,
     config: Config,
     perfil: PerfilEquipe,
