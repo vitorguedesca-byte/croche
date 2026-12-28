@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { allowed } from "../src/accessPolicy.js";
 import { TERMOS_VERSAO } from "../src/cadastroAluna.js";
-import { criarConvites, mesDoDesconto, podeConvidar, sortearCodigo } from "../src/convites.js";
+import { criarConvites, DIAS_DO_CODIGO, mesDoDesconto, podeConvidar, situacaoDoConvite, sortearCodigo } from "../src/convites.js";
 import { REPO_MAX_MES } from "../src/regrasAula.js";
 import { normalizarCodigo } from "../src/vouchers.js";
 
@@ -36,6 +36,85 @@ test("desconto pula mês pago, vencido, de pacote e menor que o desconto", () =>
   assert.equal(mesDoDesconto([mes("2026-12", { status: "pendente", vencimento: hoje })], 2000, hoje).comp, "2026-12");
   assert.equal(mesDoDesconto([mes("2027-01", { pacote: true }), mes("2027-02", { centavos: 2000 }), mes("2027-03")], 2000, hoje).comp, "2027-03");
   assert.equal(mesDoDesconto([mes("2027-01", { status: "cancelado" })], 2000, hoje), null);
+});
+
+test("convite do mês: vale 15 dias, uma indicação, e o próximo só no mês seguinte", () => {
+  const convite = { codigo: "ANA2345", mes: "2026-12", validoAte: "2027-01-12" };
+  const ver = (extra = {}) => situacaoDoConvite({ convite, usos: 0, limite: 1, fim: null, hoje, ...extra });
+  assert.equal(DIAS_DO_CODIGO, 15);
+  assert.equal(ver({ convite: null }).etapa, "gerar");
+  assert.equal(ver({ convite: { codigo: "ANA2345", mes: null, validoAte: null } }).etapa, "gerar", "código antigo, sem prazo");
+  assert.deepEqual(ver(), { etapa: "valendo", codigo: "ANA2345", validoAte: "2027-01-12", restantes: 1 });
+  assert.deepEqual(ver({ usos: 1 }), { etapa: "usado", validoAte: "2027-01-12", proximoEm: "2027-01-01" });
+  assert.equal(ver({ usos: 1, limite: 2 }).restantes, 1);
+  // virou o mês: o código em aberto continua valendo até o último dia; usado ou vencido, libera o novo
+  assert.equal(ver({ hoje: "2027-01-12" }).etapa, "valendo");
+  assert.equal(ver({ hoje: "2027-01-13" }).etapa, "gerar");
+  assert.equal(ver({ hoje: "2027-01-01", usos: 1 }).etapa, "gerar");
+  const cedo = { codigo: "ANA2345", mes: "2027-01", validoAte: "2027-01-17" };
+  assert.deepEqual(ver({ convite: cedo, hoje: "2027-01-18" }), { etapa: "vencido", validoAte: "2027-01-17", proximoEm: "2027-02-01" });
+});
+
+test("fim da campanha encurta o prazo do código e não promete um próximo", () => {
+  const convite = { codigo: "ANA2345", mes: "2027-02", validoAte: "2027-02-16" };
+  const ver = extra => situacaoDoConvite({ convite, usos: 0, limite: 1, fim: "2027-02-08", hoje: "2027-02-05", ...extra });
+  assert.equal(ver().validoAte, "2027-02-08");
+  assert.equal(ver({ usos: 1 }).proximoEm, null);
+});
+
+function bancadaDoCodigo({ dia = hoje, linha = null, usos = [], ativo = true } = {}) {
+  const estado = { dia, linha };
+  const cliente = { id: 1, name: "Ana Lima", cpf: "11111111111", status: "ativo", plan: "mensalista", matriculaStatus: "paga" };
+  const prisma = {
+    client: { findUnique: async () => cliente, findMany: async () => [] },
+    voucher: { findFirst: async () => ({ id: 1, ativo, fim: null, convite: true, convitesPorAluna: 1 }), findUnique: async () => null },
+    voucherUso: { count: async ({ where }) => usos.filter(c => c === where.conviteCodigo).length },
+    conviteAluna: {
+      findUnique: async () => (estado.linha ? { ...estado.linha, client: cliente } : null),
+      updateMany: async ({ where, data }) => {
+        if (!estado.linha || estado.linha.mes === where.OR[1].mes.not) return { count: 0 };
+        Object.assign(estado.linha, data); return { count: 1 };
+      },
+      create: async ({ data }) => { if (estado.linha) throw Object.assign(new Error("repetido"), { code: "P2002" }); estado.linha = { ...data }; },
+    },
+  };
+  const convites = criarConvites({
+    prisma, hoje: () => estado.dia, somarDias: (d, n) => new Date(Date.parse(d) + n * 864e5).toISOString().slice(0, 10), fmtDia: d => d, jaEhAluna: () => false,
+  });
+  return { convites, estado, cliente, usos };
+}
+
+test("dois toques no botão geram um código só, com 15 dias", async () => {
+  const { convites, estado, cliente } = bancadaDoCodigo();
+  const [a, b] = await Promise.all([convites.gerarConvite(cliente), convites.gerarConvite(cliente)]);
+  assert.equal(a.codigo, b.codigo);
+  assert.deepEqual([estado.linha.mes, estado.linha.validoAte], ["2026-12", "2027-01-11"]);
+});
+
+test("usado ou vencido no mês não gera outro; no mês seguinte gera", async () => {
+  const { convites, estado, cliente, usos } = bancadaDoCodigo({ dia: "2027-01-02" });
+  const primeiro = await convites.gerarConvite(cliente);
+  estado.dia = "2027-01-20";
+  await assert.rejects(convites.gerarConvite(cliente), /já venceu.*2027-02-01/);
+  await assert.rejects(convites.gerarConvite(cliente), { status: 409, code: 409 }); // rota() e server.js leem campos diferentes
+  estado.dia = "2027-01-10"; usos.push(primeiro.codigo);
+  await assert.rejects(convites.gerarConvite(cliente), /já foi usado.*2027-02-01/);
+  estado.dia = "2027-02-01";
+  assert.notEqual((await convites.gerarConvite(cliente)).codigo, primeiro.codigo);
+});
+
+test("desligado não gera; código vencido, sem prazo ou já usado é recusado", async () => {
+  const desligado = bancadaDoCodigo({ ativo: false });
+  await assert.rejects(desligado.convites.gerarConvite(desligado.cliente), /não estão ligados/);
+  const convida = { clientId: 9, cpf: "22222222222" };
+  const tentar = async (linha, usos) => {
+    const { convites } = bancadaDoCodigo({ linha, usos });
+    return convites.conferirConvite(await convites.voucherDoConvite(linha.codigo), convida);
+  };
+  await tentar({ codigo: "ANA2345", mes: "2026-12", validoAte: hoje });
+  await assert.rejects(tentar({ codigo: "ANA2345", mes: "2026-12", validoAte: "2026-12-26" }), /venceu em 2026-12-26/);
+  await assert.rejects(tentar({ codigo: "ANA2345", mes: null, validoAte: null }), /venceu/);
+  await assert.rejects(tentar({ codigo: "ANA2345", mes: "2026-12", validoAte: hoje }, ["ANA2345"]), /já foi usado/);
 });
 
 function bancada({ aplicar } = {}) {

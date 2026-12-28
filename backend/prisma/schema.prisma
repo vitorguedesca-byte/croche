@@ -85,13 +85,16 @@ model Client {
   @@index([cpf, unit])
 }
 
-/* O código de convite de cada aluna (27/12/2026). Nasce na primeira vez que ela
-   abre o convite no portal, ou quando a escola pede. Regras em src/convites.js. */
+/* O convite do mês de cada aluna. Uma linha por aluna: a cada mês ela gera um
+   código novo, que substitui o anterior e vale 15 dias (28/12/2026). Quem usou
+   cada código fica em VoucherUso.conviteCodigo. Regras em src/convites.js. */
 model ConviteAluna {
   id        Int      @id @default(autoincrement())
   clientId  Int      @unique
   client    Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
   codigo    String   @unique @db.VarChar(20)
+  mes       String?  @db.VarChar(7)  // 'YYYY-MM' em que o código foi gerado
+  validoAte String?  @db.VarChar(10) // 'YYYY-MM-DD', inclusive
   createdAt DateTime @default(now())
 }
 
@@ -995,6 +998,7 @@ model VoucherUso {
   confirmadoAt  String?  @db.VarChar(10)
   // Convite: a aluna que convidou e o desconto que ela ganhou com a matrícula
   conviteClientId Int?
+  conviteCodigo   String? @db.VarChar(20) // o código do mês que foi usado
   recompensaEm    String? @db.VarChar(10) // 'YYYY-MM-DD' em que o desconto foi dado
   recompensaComp  String? @db.VarChar(7)  // mês da mensalidade com desconto
   recompensaCents Int?

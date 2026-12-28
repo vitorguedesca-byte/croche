@@ -4529,7 +4529,7 @@ async function buscarVoucher(codigo) {
 }
 
 const convites = criarConvites({
-  prisma, hoje: () => todayISO(), somarComp, nomeMes, fmtDia: (d) => fmtDiaBR(d), moeda: (v) => moedaBR(v),
+  prisma, hoje: () => todayISO(), somarDias: addDays, somarComp, nomeMes, fmtDia: (d) => fmtDiaBR(d), moeda: (v) => moedaBR(v),
   valorDaCompetencia, aplicarValorNaCompetencia, anotarNaFicha, conciliarUsos: conciliarUsosVoucher,
   // já fez matrícula, já foi aluna ou já pagou uma aula avulsa, em qualquer unidade
   jaEhAluna: (c) => jaFezMatricula(c) || ehExAluna(c),
@@ -4577,7 +4577,7 @@ async function reservarUsoVoucher(v, regra, dados) {
       throw erroVoucher("Você já usou este código — cada pessoa usa uma vez. 💚");
     return tx.voucherUso.create({ data: {
       ...dados, voucherId: v.id, status: "reservado",
-      ...(v.conviteDe ? { conviteClientId: v.conviteDe.id, resumo: `${v.descricao}: ${dados.resumo}`.slice(0, 300) } : {}),
+      ...(v.conviteDe ? { conviteClientId: v.conviteDe.id, conviteCodigo: v.codigo, resumo: `${v.descricao}: ${dados.resumo}`.slice(0, 300) } : {}),
     } });
   });
 }
