@@ -777,7 +777,7 @@ export default function ClientPortal({ onBack, fromSite, kiosk, onSairKiosk }) {
           descricao={secao === "inicio" && cliente.unit ? `Unidade ${cliente.unit}` : null}
           nome={cliente.name} foto={foto} onPerfil={() => trocarSecao("perfil")} />
         <div className="portal-pagina" hidden={secao !== "inicio"}>
-          {secao === "inicio" && <CartaoBeneficios portalKey={phone} titular={cliente.name}
+          {secao === "inicio" && data.cartaoBeneficios && <CartaoBeneficios portalKey={phone} titular={cliente.name}
             bloqueado={(data.invoices || []).some(i => i.status === "pendente" && i.dueDate < t)} onRegularizar={() => trocarSecao("mensalidade")} />}
           <ConviteInstalacao scope="/portal" visivel={secao === "inicio"} />
           <ProximaAulaInicio booking={proximaAula} duracao={meta.duracaoAulaMin} dias={proximaAula ? diasEntre(t, proximaAula.date) : null}

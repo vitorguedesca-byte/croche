@@ -5,7 +5,7 @@ import { can, filterState, podeAutorizarExcecaoReposicao } from "./accessPolicy.
 import { createPortalAuth } from "./portalAuth.js";
 import { criarGestaoFinanceira } from "./gestaoFinanceira.js";
 import { criarAulasMinistradas } from "./aulasMinistradas.js";
-import { criarBeneficios } from "./beneficios.js";
+import { criarBeneficios, temCartao } from "./beneficios.js";
 import { criarFotosPerfil } from "./fotosPerfil.js";
 import { criarAprendizado } from "./aprendizado.js";
 import { criarRecibos } from "./recibos.js";
@@ -6768,6 +6768,8 @@ app.get("/api/portal/:key", wrap(async (req, res) => {
     client: safeClient(client),
     // aceite dos Termos: sem ele, a tela pede a confirmação antes de abrir o portal
     termos: await aceiteAtual(prisma, client),
+    // false: matrícula sem direito ao cartão de benefícios, ou cartão desligado pela escola
+    cartaoBeneficios: await temCartao(prisma, client),
     bookings,
     available,
     ofertas,

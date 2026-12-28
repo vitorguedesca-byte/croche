@@ -5,7 +5,7 @@ import { periodoMes } from "../src/acompanhamento.js";
 import { allowed } from "../src/accessPolicy.js";
 import express from "express";
 import { once } from "node:events";
-import { criarBeneficios } from "../src/beneficios.js";
+import { criarBeneficios, temCartao } from "../src/beneficios.js";
 
 const pago = { id: 14, client: { name: "Joana", unit: "Timóteo" }, competencia: "2026-12", paidAt: "2026-12-11", status: "pago", amountCents: 12000 };
 const instrutora = { id: 7, role: "instrutora", active: true };
@@ -46,6 +46,22 @@ test("histórico mensal usa o horário de Brasília na virada do ano", () => {
   assert.equal(intervalo.gte.toISOString(), "2026-12-01T03:00:00.000Z");
   assert.equal(intervalo.lt.toISOString(), "2027-01-01T03:00:00.000Z");
   assert.throws(() => periodoMes("2026-13"));
+});
+
+test("portal só mostra o cartão a quem tem direito, mesmo em atraso", async () => {
+  let clube = { ativo: true };
+  const prisma = { clubeBeneficios: { findUnique: async () => clube } };
+  const mostra = (dados = {}) => temCartao(prisma, { status: "ativo", plan: "mensalista", matriculaStatus: "nao_aplica", ...dados });
+  assert.equal(await mostra(), true);
+  assert.equal(await mostra({ plan: "avulso", matriculaStatus: "paga" }), true);
+  assert.equal(await mostra({ plan: "avulso" }), false);
+  assert.equal(await mostra({ matriculaStatus: "pendente" }), false);
+  assert.equal(await mostra({ matriculaStatus: "devolvida" }), false);
+  assert.equal(await mostra({ status: "cancelado" }), false);
+  clube = { ativo: false };
+  assert.equal(await mostra(), false);
+  clube = null;
+  assert.equal(await mostra(), false);
 });
 
 test("consulta do cartão não conta como uso e confirmação exige matrícula e condições atuais", async t => {

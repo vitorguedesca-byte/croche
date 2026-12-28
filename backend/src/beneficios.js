@@ -11,6 +11,11 @@ const parceiroAdmin = { ...parceiroPortal, ativo: true };
 const elegivel = client => client?.status === "ativo" && !["pendente", "devolvida"].includes(client.matriculaStatus) &&
   (client.plan === "mensalista" || ["paga", "convertida"].includes(client.matriculaStatus));
 
+/* O portal só mostra o cartão a quem pode usá-lo. O atraso não entra aqui: a
+   aluna com mensalidade vencida continua vendo o cartão, bloqueado. */
+export const temCartao = async (prisma, client) => elegivel(client) &&
+  !!(await prisma.clubeBeneficios.findUnique({ where: { id: 1 }, select: { ativo: true } }))?.ativo;
+
 function urlPublica(value, max, label) {
   const url = texto(value, max, label, 0);
   if (!url) return "";
