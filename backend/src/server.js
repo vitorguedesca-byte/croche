@@ -8666,10 +8666,10 @@ async function campanhasDoDisparo(templates) {
    vezes na semana (e não esbarrar no limite de marketing da Meta).
    "Não era lead" (engano, spam) fica fora: não é contato da escola. */
 async function publicoAvancadoDoDisparo() {
-  const leads = await prisma.lead.findMany({
-    where: { OR: [{ motivoPerda: null }, { motivoPerda: { notIn: FORA_DAS_CONTAS } }] },
+  const todas = await prisma.lead.findMany({
     select: { id: true, nome: true, phone: true, unit: true, clientId: true, etapa: true, origem: true, canal: true, createdAt: true, perdidaAt: true, motivoPerda: true },
   });
+  const leads = todas.filter((l) => !FORA_DAS_CONTAS.includes(l.motivoPerda));
   const desde = new Date(Date.now() - 30 * 24 * 3600_000);
   const recentes = await prisma.waDisparoItem.findMany({
     where: { situacao: "enviado", disparo: { inicioEm: { gte: desde } } },
@@ -8687,6 +8687,8 @@ async function publicoAvancadoDoDisparo() {
       desde: l.createdAt.toISOString().slice(0, 10), perdida: !!l.perdidaAt, motivoPerda: l.motivoPerda,
     })),
     funilDaFicha: Object.fromEntries(leads.filter((l) => l.clientId).map((l) => [l.clientId, { etapa: l.etapa, origem: l.origem, canal: l.canal }])),
+    // fichas cuja lead foi dada como perdida, por qualquer motivo: a tela as deixa de fora
+    fichasPerdidas: todas.filter((l) => l.clientId && l.perdidaAt).map((l) => l.clientId),
     recebeuDisparoEm: recebeuEm,
   };
 }

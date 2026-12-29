@@ -4,6 +4,7 @@ import { useStore } from "./store.jsx";
 import { Select, Modal, useModal } from "./ui.jsx";
 import { api, canAccess } from "./api.js";
 import { contemBusca, classifyClient } from "./helpers.js";
+import { foraDoDisparo } from "./publicoDisparo.js";
 import DisparoGasto from "./DisparoGasto.jsx";
 
 /* ============================================================
@@ -499,15 +500,17 @@ function Composer({ data, opcoes, preSel, pedido, sincronizando, onSincronizar, 
      "l:34") — é ela que vai na seleção e no envio. */
   const contatos = useMemo(() => {
     const funil = opcoes.funilDaFicha || {};
+    const perdidas = new Set(opcoes.fichasPerdidas || []);
     return [
       ...data.clients.map((c) => ({
         key: `c:${c.id}`, tipo: "ficha", id: c.id, name: c.name, phone: c.phone, unit: c.unit, c, aba: classifyClient(data, c),
         etapa: funil[c.id]?.etapa || null, origem: funil[c.id]?.origem || null,
+        perdida: perdidas.has(c.id),
         desde: String(c.createdAt || "").slice(0, 10),
       })),
       ...(opcoes.leadsSemFicha || []).map((l) => ({
         key: `l:${l.id}`, tipo: "lead", id: l.id, name: l.nome, phone: l.phone, unit: l.unit, l,
-        etapa: l.etapa, origem: l.origem, desde: l.desde,
+        etapa: l.etapa, origem: l.origem, desde: l.desde, perdida: l.perdida,
       })),
     ];
   }, [data, opcoes]);
@@ -522,6 +525,7 @@ function Composer({ data, opcoes, preSel, pedido, sincronizando, onSincronizar, 
 
   const passaAvancados = (x) => {
     const f = filtros;
+    if (foraDoDisparo(x, f.etapa)) return false;
     if (f.plano && (x.tipo !== "ficha" || String(x.c.weeklyFreq || "") !== f.plano)) return false;
     if (f.etapa && x.etapa !== f.etapa) return false;
     if (f.origem && (f.origem === "sem" ? !!x.origem : x.origem !== f.origem)) return false;
@@ -560,7 +564,7 @@ function Composer({ data, opcoes, preSel, pedido, sincronizando, onSincronizar, 
   const exemploCli = selecionadas[0] || { name: "Maria Silva", unit: data.meta.units[0] || "" };
   const exemploNome = exemploCli.name;
   // todas as fichas com a conversa aberta agora, marcadas ou não
-  const abertasComTel = contatos.filter((c) => abertas.has(c.key) && temTelefone(c));
+  const abertasComTel = contatos.filter((c) => abertas.has(c.key) && temTelefone(c) && !foraDoDisparo(c, filtros.etapa));
   const abertasForaDaSel = abertasComTel.filter((c) => !sel.has(c.key));
   const soAbertas = () => setSel(new Set(abertasComTel.map((c) => c.key)));
   const tirarFechadas = () => setSel((s) => new Set([...s].filter((id) => abertas.has(id))));
@@ -708,7 +712,7 @@ function Composer({ data, opcoes, preSel, pedido, sincronizando, onSincronizar, 
             {nAvancados > 0 && <button className="btn ghost sm" onClick={() => setFiltros(FILTROS_VAZIOS)}>Limpar filtros avançados</button>}
           </div>
           <div className="help" style={{ marginTop: ".6rem" }}>
-            Etapa e origem vêm do Funil. Plano, aniversário e atraso valem só para quem tem ficha. “Não recebeu disparo” olha os últimos 30 dias — evita mandar a mesma pessoa duas vezes e o limite de marketing da Meta.
+            Etapa e origem vêm do Funil. Lead perdida fica de fora sozinha; para escrever a elas, escolha a etapa “Perdida”. Plano, aniversário e atraso valem só para quem tem ficha. “Não recebeu disparo” olha os últimos 30 dias — evita mandar a mesma pessoa duas vezes e o limite de marketing da Meta.
           </div>
         </div>
       )}
