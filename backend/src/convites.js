@@ -17,6 +17,9 @@
    • Matrícula é mensalista ativa com mensalidade paga, por qualquer porta (site,
      tablet, painel). Por isso a conferência é uma rodada, e não um gancho.
 
+   • Aluna inadimplente não gera convite, e o desconto dela espera o pagamento.
+     O código que ela já enviou continua valendo para quem o recebeu.
+
    As dependências chegam de fora, como em madrinha.js, para o teste rodar com
    um banco de mentira (scripts/convites.test.mjs). */
 import { randomInt } from "node:crypto";
@@ -57,7 +60,7 @@ export function situacaoDoConvite({ convite, usos, limite, fim, hoje }) {
 // `code` é o que server.js lê (reserva, vouchers); `status`, o que rota() lê aqui.
 const erro = (mensagem, code = 409) => Object.assign(new Error(mensagem), { code, status: code });
 
-export function criarConvites({ prisma, hoje, somarDias, somarComp, valorDaCompetencia, aplicarValorNaCompetencia, anotarNaFicha, conciliarUsos, jaEhAluna, nomeMes, fmtDia, moeda, log = console }) {
+export function criarConvites({ prisma, hoje, emDia, exigirEmDia, somarDias, somarComp, valorDaCompetencia, aplicarValorNaCompetencia, anotarNaFicha, conciliarUsos, jaEhAluna, nomeMes, fmtDia, moeda, log = console }) {
   const digitos = value => String(value || "").replace(/\D/g, "");
   const programa = (db = prisma) => db.voucher.findFirst({ where: { convite: true } });
   const situacao = v => (v ? situacaoCampanha(v, { hoje: hoje() }) : { codigo: "pausada", texto: "Desligado" });
@@ -98,6 +101,7 @@ export function criarConvites({ prisma, hoje, somarDias, somarComp, valorDaCompe
     const v = await programa();
     if (situacao(v).codigo !== "ativa") throw erro("Os convites não estão ligados no momento.");
     if (!podeConvidar(client)) throw erro("O convite é das alunas mensalistas ativas.");
+    await exigirEmDia(client.id);
     const mes = hoje().slice(0, 7);
     for (let i = 0; i < 6; i++) {
       const atual = await conviteDoMes(client, v);
@@ -154,6 +158,7 @@ export function criarConvites({ prisma, hoje, somarDias, somarComp, valorDaCompe
   async function recompensar(uso) {
     const dona = await prisma.client.findUnique({ where: { id: uso.conviteClientId } });
     if (!podeConvidar(dona)) return { ok: false, motivo: "Quem convidou não está como mensalista ativa." };
+    if (!(await emDia(dona.id))) return { ok: false, motivo: "Quem convidou está com mensalidade em atraso. O desconto sai quando ela regularizar." };
     const centavos = uso.voucher.conviteDescontoCents;
     if (!centavos) return { ok: false, motivo: "O desconto está em R$ 0,00 na configuração do convite." };
     const mes = mesDoDesconto(await mesesDe(dona), centavos, hoje());
@@ -200,7 +205,9 @@ export function criarConvites({ prisma, hoje, somarDias, somarComp, valorDaCompe
     if (await matriculaDe(uso)) {
       if (paraAluna) return { etapa: "matriculada", texto: "Matrícula feita. O seu desconto está sendo preparado" };
       const dona = await prisma.client.findUnique({ where: { id: uso.conviteClientId } });
-      return { etapa: "matriculada", texto: podeConvidar(dona) ? "Matrícula feita. O desconto entra na próxima conferência" : "Matrícula feita, mas quem convidou não está como mensalista ativa" };
+      return { etapa: "matriculada", texto: !podeConvidar(dona) ? "Matrícula feita, mas quem convidou não está como mensalista ativa"
+        : await emDia(dona.id) ? "Matrícula feita. O desconto entra na próxima conferência"
+        : "Matrícula feita. O desconto espera quem convidou pagar a mensalidade em atraso" };
     }
     if (!aula || aula.status === "cancelada") return { etapa: "aula", texto: "Aula experimental desmarcada" };
     if (aula.attendance === "falta") return { etapa: "aula", texto: `Faltou à aula de ${fmtDia(aula.date)}` };
@@ -262,7 +269,7 @@ export function criarConvites({ prisma, hoje, somarDias, somarComp, valorDaCompe
   router.get("/api/portal/:key/convite", rota(async (req, res) => {
     const client = req.portalClient;
     const v = await programa();
-    if (!podeConvidar(client) || situacao(v).codigo !== "ativa") return res.json({ ativo: false });
+    if (!podeConvidar(client) || situacao(v).codigo !== "ativa" || !(await emDia(client.id))) return res.json({ ativo: false });
     await conciliarUsos(v.id);
     const usos = await prisma.voucherUso.findMany({ where: { conviteClientId: client.id, status: { in: STATUS_QUE_CONTAM } }, orderBy: { id: "desc" } });
     const aulas = await aulasDos(usos);

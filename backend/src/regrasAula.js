@@ -609,6 +609,13 @@ export function encargosDaMensalidade(inv, data) {
   return { dias, multaCents, jurosCents, totalCents: original + multaCents + jurosCents, atrasada: true };
 }
 
+/* O atraso existe com ou sem acréscimo: com `cobrar` desligado a mensalidade
+   custa o valor original, mas continua vencida, com os dias contados. */
+export function contaDoAtraso(inv, data, cobrar) {
+  const e = encargosDaMensalidade(inv, data);
+  return cobrar ? e : { ...e, multaCents: 0, jurosCents: 0, totalCents: Number(inv?.amountCents) || 0 };
+}
+
 /* Havia aqui um `horarioPermitido(client, { date })`, que respondia se a data
    cabia no plano da aluna e filtrava a lista de horários do portal e do lote.
    Ele existia só para as regras de sábado e das 18h; sem as duas, respondia

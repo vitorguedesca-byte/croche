@@ -52,6 +52,7 @@ import {
   MULTA_ATRASO_REAIS,
   checarRegras,
   diaDoMes,
+  contaDoAtraso,
   encargosDaMensalidade,
   hhmm,
   janelaReposicaoEscala,
@@ -86,6 +87,7 @@ import {
 import { padronizarNome } from "./nomes.js";
 import { criarMadrinhas } from "./madrinha.js";
 import { criarConvites } from "./convites.js";
+import { criarInadimplencia } from "./inadimplencia.js";
 import { classificarFicha } from "./classificaFicha.js";
 import { criarGradeContinua } from "./gradeContinua.js";
 import {
@@ -402,10 +404,13 @@ async function situacaoNaTurma(slotId, clientName) {
    padrão), toda mensalidade custa o valor original — mesma ideia das outras
    travas de cobrança: a regra existe no código e a Inêz decide quando passa a
    valer. Sem esta chave, subir os encargos jogaria a multa de uma vez sobre
-   todas as mensalidades já vencidas. */
+   todas as mensalidades já vencidas.
+   O ATRASO não depende da chave: sem multa e juros, a mensalidade vencida
+   continua vencida (`atrasada` e `dias`), só não custa mais por isso. */
 const semEncargos = (inv) => ({ dias: 0, multaCents: 0, jurosCents: 0, totalCents: inv.amountCents, atrasada: false });
-const encargosDe = (inv, data) =>
-  SETTINGS.cobrarEncargos ? encargosDaMensalidade(inv, data) : semEncargos(inv);
+const encargosDe = (inv, data) => contaDoAtraso(inv, data, SETTINGS.cobrarEncargos);
+// Há multa ou juros embutidos na conta? É isto, e não o atraso, que muda o valor do Pix.
+const temAcrescimo = (e) => e.multaCents + e.jurosCents > 0;
 
 /* Acrescenta a conta do atraso a uma mensalidade, para a tela não precisar
    repetir o cálculo. Só faz sentido em cobrança ainda em aberto: paga ou
@@ -419,7 +424,7 @@ const comEncargos = (inv) => {
      código novo em vez de mostrar um QR que cobra valor diferente da conta. */
   const pixAtualizado = !inv.pixCode
     ? false
-    : (inv.encargosAte && !e.atrasada)
+    : (inv.encargosAte && !temAcrescimo(e))
       ? false
       : encargosDaMensalidade(inv, inv.encargosAte || inv.dueDate).totalCents === e.totalCents;
   return {
@@ -509,9 +514,9 @@ async function exigirRegras(client, alvo, { forcar = false, ignorarJanela = fals
       juntasse créditos do mês anterior (que valem até o fim do mês seguinte)
       conseguiria repor 4 vezes num mês só.
    4. O crédito vale até o fim do mês seguinte ao da aula liberada.
-   5. Só para mensalista ativa e com mensalidade em dia — esta última só vale
-      com SETTINGS.travaAtraso ligada. Aula liberada no atraso não vira crédito
-      nem depois do pagamento (ver ATRASO_GANHAR).
+   5. Só para mensalista ativa e com mensalidade em dia (inadimplencia.js).
+      Aula liberada no atraso não vira crédito nem depois do pagamento (ver
+      ATRASO_GANHAR).
    6. Quem rompe com o curso (status "cancelado") não ganha nem usa crédito.
    7. O crédito só fica USÁVEL depois que a data da aula liberada passa: repor é
       remarcar uma aula que já deixou de acontecer, não adiantar a próxima.
@@ -542,13 +547,8 @@ function fimDoMesSeguinte(comp) {
   return fim.toISOString().slice(0, 10);
 }
 
-// A mensalidade está em dia se não há boleto pendente já vencido.
-async function mensalidadeEmDia(clientId, db = prisma) {
-  const atrasadas = await db.invoice.count({
-    where: { clientId, status: "pendente", dueDate: { lt: todayISO() } },
-  });
-  return atrasadas === 0;
-}
+// Mensalidade vencida em aberto suspende todos os benefícios (inadimplencia.js).
+const { emDia: mensalidadeEmDia, exigirEmDia } = criarInadimplencia({ prisma, hoje: () => todayISO() });
 
 /* ============ ATRASO: O CRÉDITO NÃO NASCE DEPOIS ============
    Vitor, 05/10/2026.
@@ -579,8 +579,7 @@ async function elegivelReposicao(client, db = prisma) {
     return { ok: false, codigo: "plano", motivo: "A reposição é um benefício das alunas mensalistas." };
   if (client.status === "lead" || client.matriculaStatus === "pendente")
     return { ok: false, codigo: "matricula", motivo: "A reposição fica disponível após a confirmação da matrícula." };
-  // A trava é chave em Configurações (nasceu desligada até a Inêz confirmar).
-  if (SETTINGS.travaAtraso && !(await mensalidadeEmDia(client.id, db)))
+  if (!(await mensalidadeEmDia(client.id, db)))
     return { ok: false, codigo: "atraso", motivo: ATRASO_USAR };
   return { ok: true, codigo: "", motivo: "" };
 }
@@ -696,7 +695,6 @@ async function resumoReposicao(client, { detalhar = false } = {}) {
       maxPorMes: REPO_MAX_MES,
       horasMin: REPO_HORAS_MIN,
       manhaAte: REPO_MANHA_ATE,
-      atrasoBloqueia: !!SETTINGS.travaAtraso,
       semSabado: fixaSemSabado(client, aulasFuturas),
     },
   };
@@ -994,6 +992,7 @@ async function marcarAulaExtra(client, slotId, { forcar = false, passe = false }
 
   let pass = null;
   if (passe) {
+    await exigirEmDia(client.id); // o passe pago não vence: espera a regularização
     pass = await passeExtraDisponivel(client.id);
     if (!pass)
       throw Object.assign(new Error("Você não tem aula extra paga para marcar. Compre uma no seu portal."), { code: 409 });
@@ -1058,6 +1057,7 @@ const txidExtra = (id) => `FQCX${String(id).padStart(22, "0")}`;
 async function comprarAulaExtra(client) {
   if (client.status === "cancelado")
     throw Object.assign(new Error("Inscrição cancelada. Chame a gente no WhatsApp."), { code: 403 });
+  await exigirEmDia(client.id);
   const jaPago = await passeExtraDisponivel(client.id);
   if (jaPago) return { pass: jaPago, jaPago: true };
 
@@ -1155,6 +1155,7 @@ async function marcarAulaPresente(client, slotId, opcoes = {}) {
 async function consumirAulaPresente(db, client, slotId, { forcar = false, peloPortal = false, reservaAnteriorId = null } = {}) {
   if (client.status === "cancelado")
     throw Object.assign(new Error("Inscrição cancelada. Chame a gente no WhatsApp."), { code: 403 });
+  if (peloPortal) await exigirEmDia(client.id, db);
   const t = todayISO();
   const slot = await db.slot.findUnique({ where: { id: Number(slotId) } });
   if (!slot) throw Object.assign(new Error("Horário não encontrado."), { code: 404 });
@@ -1271,7 +1272,7 @@ const wrap = (fn) => (req, res) =>
    01/09/2026, agora como parcela separada e visível — R$ 20 somados à 1ª
    mensalidade da aluna nova, uma vez só. Zerar o campo desliga a taxa. */
 const PRECOS_PADRAO = { valorPlano1x: 120, valorPlano2x: 200, valorPlano3x: 320, valorPlano4x: 400, valorAvulsa: 40, duracaoAulaMin: 120, taxaMatricula: 20 };
-let SETTINGS = { valorPadrao: VALOR_PADRAO, capacidadePadrao: CAPACITY_PADRAO, units: UNITS, profs: PROFS, horarioFunc: "", pixKey: "", pixName: "", mensalidadeValor: 0, vencimentoDia: 10, travaAtraso: false, pixExpira: false, cobrarEncargos: false, geracaoAuto: false, waAvisosAuto: false, ...PRECOS_PADRAO };
+let SETTINGS = { valorPadrao: VALOR_PADRAO, capacidadePadrao: CAPACITY_PADRAO, units: UNITS, profs: PROFS, horarioFunc: "", pixKey: "", pixName: "", mensalidadeValor: 0, vencimentoDia: 10, pixExpira: false, cobrarEncargos: false, geracaoAuto: false, waAvisosAuto: false, ...PRECOS_PADRAO };
 async function loadSettings() {
   let s = await prisma.settings.findUnique({ where: { id: 1 } });
   if (!s) s = await prisma.settings.create({ data: { id: 1 } });
@@ -1296,7 +1297,6 @@ async function loadSettings() {
        é escolha da Inêz — "desligar a taxa" — e tem que sobreviver ao reload. */
     taxaMatricula: s.taxaMatricula ?? PRECOS_PADRAO.taxaMatricula,
     // Travas de cobrança: ausentes (banco antigo) = desligadas.
-    travaAtraso: s.travaAtraso ?? false,
     pixExpira: s.pixExpira ?? false,
     cobrarEncargos: s.cobrarEncargos ?? false,
     geracaoAuto: s.geracaoAuto ?? false,
@@ -4049,7 +4049,7 @@ async function pixPagavelDaMensalidade(invoice) {
 
   const devido = encargosHoje(invoice, hoje);
   const valorMudou = invoice.pixCode
-    ? (totalDoPixAtual(invoice) !== devido.totalCents || (invoice.encargosAte && !devido.atrasada))
+    ? (totalDoPixAtual(invoice) !== devido.totalCents || (invoice.encargosAte && !temAcrescimo(devido)))
     : false;
   // Reaproveitar enquanto vale E enquanto o valor não muda é o que impede a
   // reemissão a cada clique — sem isso o `seq` estouraria o teto rapidinho.
@@ -4086,7 +4086,7 @@ async function pixPagavelDaMensalidade(invoice) {
     where: { id: invoice.id },
     // encargosAte guarda a data da conta embutida neste QR — é o que permite
     // saber, na próxima visita, se ele ainda cobra o valor certo.
-    data: { txid, pixCode, pixExpiresOn, encargosAte: devido.atrasada ? hoje : null },
+    data: { txid, pixCode, pixExpiresOn, encargosAte: temAcrescimo(devido) ? hoje : null },
   });
 }
 
@@ -4529,7 +4529,7 @@ async function buscarVoucher(codigo) {
 }
 
 const convites = criarConvites({
-  prisma, hoje: () => todayISO(), somarDias: addDays, somarComp, nomeMes, fmtDia: (d) => fmtDiaBR(d), moeda: (v) => moedaBR(v),
+  prisma, hoje: () => todayISO(), emDia: mensalidadeEmDia, exigirEmDia, somarDias: addDays, somarComp, nomeMes, fmtDia: (d) => fmtDiaBR(d), moeda: (v) => moedaBR(v),
   valorDaCompetencia, aplicarValorNaCompetencia, anotarNaFicha, conciliarUsos: conciliarUsosVoucher,
   // já fez matrícula, já foi aluna ou já pagou uma aula avulsa, em qualquer unidade
   jaEhAluna: (c) => jaFezMatricula(c) || ehExAluna(c),
@@ -5451,6 +5451,7 @@ app.post("/api/portal/:key/voucher/previa", wrap(async (req, res) => {
     return res.status(400).json({ error: "Este código vale para a mensalidade de alunas mensalistas. 💚" });
   const v = await buscarVoucher(req.body?.codigo);
   try {
+    await exigirEmDia(client.id);
     await conferirVoucher(v, { contexto: "mensalidade", freq: client.weeklyFreq, unidade: client.unit, clientId: client.id, cpf: client.cpf });
   } catch (e) {
     return res.status(Number(e.code) || 409).json({ error: e.message });
@@ -5471,6 +5472,7 @@ app.post("/api/portal/:key/voucher", wrap(async (req, res) => {
   const pode = clientPodeAcessarPortal(client);
   if (!pode.ok) return res.status(403).json({ error: pode.motivo });
   try {
+    await exigirEmDia(client.id);
     const r = await aplicarVoucherNaMensalidade(client, req.body?.codigo);
     res.json({
       ok: true, beneficios: descreverBeneficios(r.voucher),
@@ -5691,7 +5693,7 @@ app.use(criarChaves({ prisma, access, portalAuth }));
 app.get("/api/admin/relatorio-mensal", relatorioMensal({ prisma, carregarVendas }));
 const push = criarPush({ prisma, feriadoNoDia });
 app.use(push.router);
-const ofertasVaga = criarOfertasDeVaga({ prisma, feriadoNoDia });
+const ofertasVaga = criarOfertasDeVaga({ prisma, feriadoNoDia, emDia: mensalidadeEmDia });
 const avisarApps = async () => {
   await ofertasVaga.rodada();
   await aulasMinistradas.fecharAutomaticamente().catch(e => console.warn("[fechamento instrutoras]", e.code || e.message));
@@ -6395,10 +6397,9 @@ const AVISO_ATRASO_2 = 5; // 2ª cobrança: a partir de quantos dias de atraso, 
    de multa e juros.
 
    Existe separado de propósito. O atraso vinha de `comEncargos().encargos.dias`,
-   que cai em `semEncargos` — e devolve `dias: 0` fixo — quando a chave
-   `cobrarEncargos` está desligada. Com `dias` sempre 0, `dias >= AVISO_ATRASO_1`
-   nunca era verdade: desligar multa e juros DESLIGAVA a cobrança de atraso
-   inteira, em silêncio. São duas decisões diferentes (quanto se cobra × quando
+   que até 29/12/2026 era 0 fixo quando a chave `cobrarEncargos` estava
+   desligada. Com `dias` sempre 0, `dias >= AVISO_ATRASO_1` nunca era verdade:
+   desligar multa e juros DESLIGAVA a cobrança de atraso inteira, em silêncio. São duas decisões diferentes (quanto se cobra × quando
    se fala com a aluna) e agora são dois cálculos diferentes. */
 const diasDeAtraso = (inv, hoje = todayISO()) => Math.max(0, diasEntreISO(inv.dueDate, hoje));
 
@@ -6536,6 +6537,7 @@ async function rodadaAvisosMensalidade() {
           nome: client.name, mes,
           valor: moedaBR(inv.amountCents / 100),
           vencimento: fmtDiaBR(inv.dueDate),
+          comEncargos: SETTINGS.cobrarEncargos,
         }), {
           /* Nome novo (08/09/2026): template pendente não aceita edição
              ("só podem ser editados se tiverem sido rejeitados"), e a frase do
@@ -6559,7 +6561,7 @@ async function rodadaAvisosMensalidade() {
          falhar (ver `avisoComPix` e `liberarReenvioDaCobranca`). */
       if (!inv.avisoAtrasoAt && dias >= AVISO_ATRASO_1) {
         const saiu = await avisoComPix(client, inv, textoMensalidadeEmAtraso({
-          nome: client.name, mes, dias, valor: moedaBR(total),
+          nome: client.name, mes, dias, valor: moedaBR(total), comEncargos: SETTINGS.cobrarEncargos,
         }), {
           name: "cobranca_mensalidade",
           kind: "cobranca_mensalidade_1",
@@ -6572,7 +6574,7 @@ async function rodadaAvisosMensalidade() {
          pagar até aqui — chegar a este ponto do loop já garante "pendente". */
       if (inv.avisoAtrasoAt && !inv.avisoAtraso2At && dias >= AVISO_ATRASO_2) {
         const saiu = await avisoComPix(client, inv, textoMensalidadeEmAtraso({
-          nome: client.name, mes, dias, valor: moedaBR(total),
+          nome: client.name, mes, dias, valor: moedaBR(total), comEncargos: SETTINGS.cobrarEncargos,
         }), {
           name: "cobranca_mensalidade",
           kind: "cobranca_mensalidade_2",
@@ -6718,6 +6720,7 @@ const safeClient = (c) => { const { pin, ...rest } = c; return { ...rest, tags: 
 async function beneficiosEmOutrasFichas(client, fichas, hoje) {
   const outras = fichasEmOutraUnidade(fichas, client).filter((c) => clientPodeAcessarPortal(c).ok);
   const lista = await Promise.all(outras.map(async (c) => {
+    if (!(await mensalidadeEmDia(c.id))) return { unit: c.unit, creditos: 0, extra: 0, presentes: 0 };
     const [repo, extra, presentes] = await Promise.all([
       resumoReposicao(c),
       passeExtraDisponivel(c.id),
@@ -6770,6 +6773,8 @@ app.get("/api/portal/:key", wrap(async (req, res) => {
     termos: await aceiteAtual(prisma, client),
     // false: matrícula sem direito ao cartão de benefícios, ou cartão desligado pela escola
     cartaoBeneficios: await temCartao(prisma, client),
+    // mensalidade vencida em aberto: a tela suspende os benefícios (inadimplencia.js)
+    inadimplente: !(await mensalidadeEmDia(client.id)),
     bookings,
     available,
     ofertas,
@@ -7032,6 +7037,7 @@ app.post("/api/portal/:key/enroll", wrap(async (req, res) => {
 // Marcar aula. { reposicao: true } consome crédito; { extra: true } é aula
 // avulsa paga (não mexe no saldo de reposição — são coisas separadas).
 async function marcarAulaRegularPortal(client, slotId, db = prisma) {
+  await exigirEmDia(client.id, db);
   const slot = await db.slot.findUnique({ where: { id: Number(slotId) } });
   if (!slot) throw Object.assign(new Error("Horário não encontrado."), { code: 404 });
   const dup = await db.booking.findFirst({ where: { slotId: slot.id, ...bookingWhere(client), status: { not: "cancelada" } } });
@@ -7925,7 +7931,7 @@ app.get("/api/clients/:id/historico", wrap(async (req, res) => {
   const resumo = client.plan === "mensalista" ? await resumoReposicao(client) : null;
   const verValores = can(req.admin, "financeiro") || can(req.admin, "relatorios");
   const r = await montarHistorico({
-    prisma, client, resumo, verValores, travaAtraso: !!SETTINGS.travaAtraso,
+    prisma, client, resumo, verValores,
     feriadoNoDia: (d, u) => feriadoNoDia(d, u) || "",
     hoje, agora: agoraBR(), desde,
   });
@@ -11659,7 +11665,7 @@ app.put(
     }
     if (b.duracaoAulaMin !== undefined) data.duracaoAulaMin = Math.min(600, Math.max(15, parseInt(b.duracaoAulaMin, 10) || SETTINGS.duracaoAulaMin));
     // travas de cobrança (desligadas até a Inêz confirmar)
-    for (const k of ["travaAtraso", "pixExpira", "cobrarEncargos", "geracaoAuto", "waAvisosAuto"]) if (b[k] !== undefined) data[k] = !!b[k];
+    for (const k of ["pixExpira", "cobrarEncargos", "geracaoAuto", "waAvisosAuto"]) if (b[k] !== undefined) data[k] = !!b[k];
     await prisma.settings.upsert({ where: { id: 1 }, update: data, create: { id: 1, ...data } });
     await loadSettings();
     res.json(SETTINGS);

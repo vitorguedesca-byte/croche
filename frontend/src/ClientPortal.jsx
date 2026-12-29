@@ -15,11 +15,11 @@ import { ConviteAluna } from "./Convites.jsx";
 import { AceiteTermos } from "./TermosAluna.jsx";
 import { Ano, Frequencia } from "./RotinasPortal.jsx";
 import { baixarAula } from "./calendario.js";
-import { MensalidadeInicio, PerfilAluna, ProximaAulaInicio, SECOES_ALUNAS, secaoDoEndereco } from "./PortalAlunas.jsx";
+import { AvisoInadimplente, MensalidadeInicio, PerfilAluna, ProximaAulaInicio, SECOES_ALUNAS, secaoDoEndereco } from "./PortalAlunas.jsx";
 import NavegacaoPortal from "./NavegacaoPortal.jsx";
 import { enderecoFotoAluna, useFotoPerfil } from "./FotoPerfil.jsx";
 import CabecalhoPortal from "./CabecalhoPortal.jsx";
-import { fmtDate, fmtDateLong, todayISO, addDays, waLink, money, faixaHorario, compLabel, PLANOS_MENSALISTA, valorPlanoMeta, aulasSeChocam, dowMon, PGTO_PRESENTE } from "./helpers.js";
+import { fmtDate, fmtDateLong, todayISO, addDays, waLink, money, faixaHorario, compLabel, PLANOS_MENSALISTA, valorPlanoMeta, temAcrescimo, aulasSeChocam, dowMon, PGTO_PRESENTE } from "./helpers.js";
 
 const CPF_KEY = "fqc_portal_cpf";
 // WhatsApp da escola: (31) 98496-6403 — sem o "55", que o waLink já acrescenta
@@ -412,6 +412,9 @@ export default function ClientPortal({ onBack, fromSite, kiosk, onSairKiosk }) {
   const regras = data.regras || {};
   const mensalistaEscala = cliente.plan === "mensalista" && cliente.mensalistaTipo === "escala";
   const podeMarcarAulaNormal = cliente.plan !== "mensalista" || mensalistaEscala;
+  // Mensalidade vencida em aberto: nada de benefício nem aula nova até regularizar.
+  const inadimplente = !!data.inadimplente;
+  const marcaAulaAgora = podeMarcarAulaNormal && !inadimplente;
   const temGradeRegular = ativos.some((b) => b.date >= t && b.paymentMethod === "Mensalista");
   // Depois do Pix a aluna já é mensalista, mas ainda precisa escolher os 1 ou 2
   // padrões que serão reservados por 12 meses. Escala não monta grade: marca
@@ -542,7 +545,7 @@ export default function ClientPortal({ onBack, fromSite, kiosk, onSairKiosk }) {
   const faturaEmAberto = (data.invoices || []).filter(i => i.status === "pendente")
     .sort((a, b) => a.competencia.localeCompare(b.competencia))[0];
 
-  const ofertasVaga = podeMarcarAulaNormal && (data.ofertas || []).filter(oferta => Date.parse(oferta.expiraEm) > Date.now()).map(({ id, expiraEm, slot }) => (
+  const ofertasVaga = marcaAulaAgora && (data.ofertas || []).filter(oferta => Date.parse(oferta.expiraEm) > Date.now()).map(({ id, expiraEm, slot }) => (
       <section className="op-panel op-beneficio" key={id}>
         <h2>Vaga da lista de espera</h2>
         <p>{fmtDateLong(slot.date)} às {slot.time} · {slot.unit}</p>
@@ -568,6 +571,7 @@ export default function ClientPortal({ onBack, fromSite, kiosk, onSairKiosk }) {
       phone={phone}
       flash={flash}
       kiosk={kiosk}
+      inadimplente={inadimplente}
       onPago={refreshSilencioso}
     />
   );
@@ -599,7 +603,7 @@ export default function ClientPortal({ onBack, fromSite, kiosk, onSairKiosk }) {
   const creditosAgenda = (<>
     {avisoOutraUnidade}
     {/* Presente da escola: vem antes de tudo que custa alguma coisa */}
-    {data.presentes && cliente.status !== "cancelado" && (
+    {data.presentes && !inadimplente && cliente.status !== "cancelado" && (
       <PresenteCard presentes={data.presentes} onEscolherHorario={() => irParaAgenda("presente")} />
     )}
 
@@ -607,7 +611,7 @@ export default function ClientPortal({ onBack, fromSite, kiosk, onSairKiosk }) {
 
     {/* Mensalista compra aula extra aqui. Quem ganhou aula de presente numa
         campanha também vê o cartão, mesmo sem ser mensalista. */}
-    {(cliente.plan === "mensalista" || data.extra?.status === "pago") && cliente.status !== "cancelado" && (
+    {(cliente.plan === "mensalista" || data.extra?.status === "pago") && !inadimplente && cliente.status !== "cancelado" && (
       <AulaExtraCard
         extra={data.extra}
         valor={data.valorAulaExtra}
@@ -623,13 +627,13 @@ export default function ClientPortal({ onBack, fromSite, kiosk, onSairKiosk }) {
     <MiniAgenda
       cliente={cliente}
       bookings={ativos}
-      available={data.available}
+      available={inadimplente ? [] : data.available}
       unit={data.client && data.client.unit}
       meta={meta}
       regras={regras}
       podeMarcarNormal={podeMarcarAulaNormal}
       busy={busy}
-      modo={modo}
+      modo={inadimplente ? "normal" : modo}
       presenteAte={data.presentes ? data.presentes.ate : null}
       saldo={(data.makeup && data.makeup.saldo) || 0}
       repoAPartirDe={(data.makeup && data.makeup.reporAPartirDe) || null}
@@ -691,7 +695,7 @@ export default function ClientPortal({ onBack, fromSite, kiosk, onSairKiosk }) {
         Nenhuma aula {periodo === "semana" ? "no resto desta semana" : "no resto deste mês"}.<br />
         <button className="pt-link" onClick={() => setPeriodo("todas")}>Ver todas as {prox.length} aulas marcadas</button>
       </div>
-    ) : <div className="pt-empty">Você não tem aulas marcadas.{podeMarcarAulaNormal && <><br /><button className="pt-link" onClick={() => irParaAgenda()}>Escolher um horário no calendário</button></>}</div>}
+    ) : <div className="pt-empty">Você não tem aulas marcadas.{marcaAulaAgora && <><br /><button className="pt-link" onClick={() => irParaAgenda()}>Escolher um horário no calendário</button></>}</div>}
 
     {liberadas.length > 0 && (<>
       <h2 className="pt-h2">Aulas que você liberou</h2>
@@ -761,10 +765,11 @@ export default function ClientPortal({ onBack, fromSite, kiosk, onSairKiosk }) {
         <PaymentScreen booking={payBooking} phone={phone} meta={meta} onBack={fecharFluxo} onPago={concluirFluxo} flash={flash} />
       ) : kiosk ? (<>
         <ProximaAulaCard booking={proximaAula} meta={meta} />
+        {inadimplente && <AvisoInadimplente />}
         {ofertasVaga}
         {painelAgendamentos}
         <div className="pt-actions">
-          {podeMarcarAulaNormal && <button className="pt-big" onClick={() => irParaAgenda()}>📅<span>Marcar nova aula</span></button>}
+          {marcaAulaAgora && <button className="pt-big" onClick={() => irParaAgenda()}>📅<span>Marcar nova aula</span></button>}
           <a className="pt-big pt-big-wa" href={suporteHref} target="_blank" rel="noreferrer"><WaIcon size={26} /><span>Falar com a escola</span></a>
         </div>
         {plano}
@@ -778,19 +783,21 @@ export default function ClientPortal({ onBack, fromSite, kiosk, onSairKiosk }) {
           nome={cliente.name} foto={foto} onPerfil={() => trocarSecao("perfil")} />
         <div className="portal-pagina" hidden={secao !== "inicio"}>
           {secao === "inicio" && data.cartaoBeneficios && <CartaoBeneficios portalKey={phone} titular={cliente.name}
-            bloqueado={(data.invoices || []).some(i => i.status === "pendente" && i.dueDate < t)} onRegularizar={() => trocarSecao("mensalidade")} />}
+            bloqueado={inadimplente} onRegularizar={() => trocarSecao("mensalidade")} />}
           <ConviteInstalacao scope="/portal" visivel={secao === "inicio"} />
           <ProximaAulaInicio booking={proximaAula} duracao={meta.duracaoAulaMin} dias={proximaAula ? diasEntre(t, proximaAula.date) : null}
             onAgenda={() => trocarSecao("agenda")} onPagar={() => openPay(proximaAula)} />
           {ofertasVaga}
           {avisoOutraUnidade}
-          {faturaEmAberto && diasEntre(t, faturaEmAberto.dueDate) <= 7 && (
-            <MensalidadeInicio invoice={faturaEmAberto} atrasada={faturaEmAberto.dueDate < t} onAbrir={() => trocarSecao("mensalidade")} />
+          {inadimplente && <AvisoInadimplente onAbrir={() => trocarSecao("mensalidade")} />}
+          {!inadimplente && faturaEmAberto && diasEntre(t, faturaEmAberto.dueDate) <= 7 && (
+            <MensalidadeInicio invoice={faturaEmAberto} onAbrir={() => trocarSecao("mensalidade")} />
           )}
-          {secao === "inicio" && <ConviteAluna portalKey={phone} />}
+          {secao === "inicio" && !inadimplente && <ConviteAluna portalKey={phone} />}
           {plano}
         </div>
         <div className="portal-pagina" hidden={secao !== "agenda"}>
+          {inadimplente && <AvisoInadimplente onAbrir={() => trocarSecao("mensalidade")} />}
           {calendario}
           {creditosAgenda}
           {listaDeAulas}
@@ -1375,7 +1382,7 @@ function ProximaAulaCard({ booking, meta }) {
    As cobranças nascem sozinhas alguns dias antes do vencimento (ver
    rodadaMensalidades no server) — este cartão é a vitrine delas, mais o botão de
    gerar um código novo quando o anterior expirou no vencimento. */
-function MensalidadeCard({ invoices, cliente, meta, phone, flash, kiosk, onPago }) {
+function MensalidadeCard({ invoices, cliente, meta, phone, flash, kiosk, onPago, inadimplente }) {
   const [pixNovo, setPixNovo] = useState({}); // { [invoiceId]: pixCode } reemitidos nesta tela
   const [gerando, setGerando] = useState(false);
   const [verificando, setVerificando] = useState(false);
@@ -1522,7 +1529,7 @@ function MensalidadeCard({ invoices, cliente, meta, phone, flash, kiosk, onPago 
       )}
 
       {/* A conta aberta: ninguém deve descobrir o acréscimo só ao abrir o QR. */}
-      {enc && enc.atrasada && (
+      {temAcrescimo(atual) && (
         <div className="pt-pix" style={{ marginTop: ".7rem" }}>
           <div className="pt-pix-row"><span>Mensalidade</span><b>{money(original)}</b></div>
           <div className="pt-pix-row"><span>Multa por atraso</span><b>{money(enc.multa)}</b></div>
@@ -1539,7 +1546,7 @@ function MensalidadeCard({ invoices, cliente, meta, phone, flash, kiosk, onPago 
         </div>
       )}
 
-      {cliente.plan === "mensalista" && !kiosk && (
+      {cliente.plan === "mensalista" && !kiosk && !inadimplente && (
         <details className="pt-pix-det" open={!!erroCodigo || !!previa}>
           <summary>🎟️ Tenho um código de promoção</summary>
           <div style={{ display: "flex", gap: ".5rem", marginTop: ".5rem" }}>
@@ -1604,7 +1611,7 @@ function MensalidadeCard({ invoices, cliente, meta, phone, flash, kiosk, onPago 
         <p className="pt-hint" style={{ marginTop: ".8rem" }}>
           {!atual.pixCode
             ? "O código Pix ainda não foi gerado para esta mensalidade."
-            : enc && enc.atrasada
+            : temAcrescimo(atual)
               ? "O código Pix precisa ser atualizado com a multa e os juros. Gere um novo para pagar o valor certo."
               : "O código Pix desta mensalidade expirou no vencimento. Gere um novo para pagar agora."}
         </p>
@@ -1862,9 +1869,7 @@ function RepoCard({ makeup, onRepor }) {
           {regras.semSabado && <li>Como seus horários regulares são durante a semana antes das 18h, a reposição é de <b>segunda a sexta</b>, sem marcação no sábado.</li>}
           <li>Você já pode marcar a reposição assim que libera a aula, mas ela precisa ser <b>em uma data depois da aula liberada</b>: repor é remarcar uma aula que deixou de acontecer, não adiantar a próxima.</li>
           <li><b>Não se repõe a reposição:</b> se você liberar a sua aula de reposição, o crédito se encerra ali.</li>
-          {regras.atrasoBloqueia && (
-            <li>Vale só com a <b>mensalidade em dia</b>: aula liberada com mensalidade em atraso não gera crédito, <b>nem depois do pagamento</b>.</li>
-          )}
+          <li>Vale só com a <b>mensalidade em dia</b>: aula liberada com mensalidade em atraso não gera crédito, <b>nem depois do pagamento</b>.</li>
           <li>A aula de reposição <b>não ocupa</b> vaga das aulas do seu plano na semana.</li>
           <li>É preciso estar com a inscrição ativa.</li>
         </ul>

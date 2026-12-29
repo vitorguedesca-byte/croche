@@ -62,6 +62,7 @@ test("fim da campanha encurta o prazo do código e não promete um próximo", ()
   assert.equal(ver({ usos: 1 }).proximoEm, null);
 });
 
+const regular = { emDia: async () => true, exigirEmDia: async () => {} };
 function bancadaDoCodigo({ dia = hoje, linha = null, usos = [], ativo = true } = {}) {
   const estado = { dia, linha };
   const cliente = { id: 1, name: "Ana Lima", cpf: "11111111111", status: "ativo", plan: "mensalista", matriculaStatus: "paga" };
@@ -78,7 +79,7 @@ function bancadaDoCodigo({ dia = hoje, linha = null, usos = [], ativo = true } =
       create: async ({ data }) => { if (estado.linha) throw Object.assign(new Error("repetido"), { code: "P2002" }); estado.linha = { ...data }; },
     },
   };
-  const convites = criarConvites({
+  const convites = criarConvites({ ...regular,
     prisma, hoje: () => estado.dia, somarDias: (d, n) => new Date(Date.parse(d) + n * 864e5).toISOString().slice(0, 10), fmtDia: d => d, jaEhAluna: () => false,
   });
   return { convites, estado, cliente, usos };
@@ -130,7 +131,7 @@ function bancada({ aplicar } = {}) {
       update: async ({ data }) => Object.assign(uso, data),
     },
   };
-  const convites = criarConvites({
+  const convites = criarConvites({ ...regular,
     prisma, hoje: () => hoje, somarComp: (c, n) => { const [a, m] = c.split("-").map(Number); return new Date(Date.UTC(a, m - 1 + n, 1)).toISOString().slice(0, 7); },
     valorDaCompetencia: async () => 120, anotarNaFicha: async () => {}, conciliarUsos: async () => {}, jaEhAluna: () => false,
     aplicarValorNaCompetencia: async (c, comp, valor) => { chamadas.push([c.id, comp, valor]); return aplicar ? aplicar() : { resultado: "agendado" }; },

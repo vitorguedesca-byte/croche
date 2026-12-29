@@ -14,7 +14,7 @@ import {
   unitColor, unitSoft, todayISO, fmtDate, fmtDateLong, money, waLink, capitalize, faixaHorario, hhmm,
   slotById, slotBookings, slotBookingsAll, slotCapacity, slotWaitlist, clientAttendance, nomeCurto, irmasNaAgenda,
   marcadoresDoAluno, contemBusca, ehLeadPrimeiraAula, aulaAvulsaDe, alunaEmOutraUnidade,
-  bookingKind, bookingKindDe, feriadoDe, feriadoBaseDe, MARCAS_MATRICULA, ehPagamentoDeMatricula, situacaoMensalidade, clientOfBooking, bookingBelongsToClient,
+  bookingKind, bookingKindDe, feriadoDe, feriadoBaseDe, MARCAS_MATRICULA, ehPagamentoDeMatricula, situacaoMensalidade, temAcrescimo, clientOfBooking, bookingBelongsToClient,
   competenciasDoAluno, compLabel, mensalidadeDe, matriculaISO,
   compAtual, addComp, precoDaComp, mensalidadeDaComp,
   WEEKDAYS_SHORT, dowMon, datesForWeekdays, addDays, SEMANAS_PADRAO, MESES_PADRAO,
@@ -2401,7 +2401,7 @@ function MensalidadesPanel({ client }) {
                 {compLabel(comp)}
                 {combinado && <span className="cli-sub"> · {combinado.origem === "promocao" ? "promoção" : "combinado"}{combinado.motivo ? `: ${combinado.motivo}` : ""}</span>}
               </span>
-              <span className="hist-val" title={inv?.encargos?.atrasada
+              <span className="hist-val" title={temAcrescimo(inv)
                 ? `${money(valor)} + multa ${money(inv.encargos.multa)} + juros ${money(inv.encargos.juros)}`
                 : combinado ? `Valor combinado para este mês (o normal é ${money(valorPadrao)})` : undefined}>
                 {inv?.encargos?.atrasada ? money(inv.encargos.total) : money(valor)}

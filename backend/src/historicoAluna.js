@@ -226,7 +226,7 @@ const CAMPOS_CLIENTE = {
 const VALORES = { ativo: "ativa", cancelado: "cancelada", lead: "lead", mensalista: "mensalista", avulso: "avulsa", fixo: "fixo", escala: "escala" };
 
 export async function montarHistorico({
-  prisma, client, resumo, verValores, travaAtraso, feriadoNoDia = () => "", hoje, agora, desde,
+  prisma, client, resumo, verValores, feriadoNoDia = () => "", hoje, agora, desde,
 }) {
   const where = bookingWhere(client);
   const fone8 = digitos(client.phone).slice(-8);
@@ -442,9 +442,7 @@ export async function montarHistorico({
       add({
         at: `${somarDias(i.dueDate, 1)}T00:00`, quem: "sistema", area: "mensalidade", tom: "aviso", icone: "⚠️",
         titulo: `Mensalidade de ${comp} venceu sem pagamento`,
-        porque: travaAtraso
-          ? "Enquanto estiver em atraso, a reposição fica bloqueada e aula liberada não gera crédito."
-          : `Venceu em ${diaBRAno(i.dueDate)}.`,
+        porque: "Enquanto estiver em atraso, os benefícios ficam suspensos e aula liberada não gera crédito.",
       });
     }
     if (i.status === "pago" && i.paidAt) {
@@ -457,7 +455,7 @@ export async function montarHistorico({
         porque: [
           i.baixaManual ? `Baixa manual${baixa?.reason ? `: ${baixa.reason}` : ""}` : "Pix confirmado pelo banco",
           verValores ? dinheiro(i.amountCents) : null,
-          pagouAtrasado && travaAtraso ? "A reposição voltou a ficar liberada" : null,
+          pagouAtrasado ? "Os benefícios voltaram a ficar liberados" : null,
         ].filter(Boolean).join(" · "),
       });
     }
@@ -523,12 +521,12 @@ export async function montarHistorico({
     .map((e, i) => ({ id: i + 1, ...e }));
 
   const temMaisAntigo = ev.some((e) => e.at.slice(0, 10) < desde);
-  return { eventos, temMaisAntigo, agora: situacaoAgora({ client, resumo, bookings, invoices, registros, hoje, travaAtraso }) };
+  return { eventos, temMaisAntigo, agora: situacaoAgora({ client, resumo, bookings, invoices, registros, hoje }) };
 }
 
 /* "Como está agora": as perguntas que a Inêz ouve no WhatsApp, respondidas
    pelo mesmo cálculo que o portal usa (resumoReposicao). */
-function situacaoAgora({ client, resumo, bookings, invoices, registros, hoje, travaAtraso }) {
+function situacaoAgora({ client, resumo, bookings, invoices, registros, hoje }) {
   const itens = [];
   const mensalista = client.plan === "mensalista" && client.status !== "cancelado";
 
@@ -573,7 +571,7 @@ function situacaoAgora({ client, resumo, bookings, invoices, registros, hoje, tr
       itens.push({
         k: "mensalidade", tom: "erro",
         titulo: `Mensalidade em atraso (${atrasadas.map((i) => mesExtenso(i.competencia)).join(", ")})`,
-        detalhe: `Venceu em ${diaBRAno(atrasadas[0].dueDate)}.${travaAtraso ? " Por isso a reposição está bloqueada." : ""}`,
+        detalhe: `Venceu em ${diaBRAno(atrasadas[0].dueDate)}. Por isso os benefícios estão suspensos.`,
       });
     else
       itens.push({ k: "mensalidade", tom: "ok", titulo: "Mensalidade em dia", detalhe: aberta ? `Próxima vence em ${diaBRAno(aberta.dueDate)}.` : null });

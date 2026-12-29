@@ -753,6 +753,10 @@ export function faturaDaComp(invoices, clientId, comp) {
     .sort((a, b) => (PESO_FATURA[a.status] ?? 2) - (PESO_FATURA[b.status] ?? 2))[0];
 }
 
+// Atraso e acréscimo são coisas diferentes: com multa e juros desligados, a
+// mensalidade vencida continua em atraso, mas custa o valor original.
+export const temAcrescimo = (inv) => !!inv?.encargos && inv.encargos.multa + inv.encargos.juros > 0;
+
 export function situacaoMensalidade(data, client, comp = compAtual()) {
   const base = { valor: 0, inv: null, client };
   // Quem não é mensalista não entra na régua mensal — nem cobrar, nem alarmar.

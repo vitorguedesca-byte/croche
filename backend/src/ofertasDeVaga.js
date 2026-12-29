@@ -13,7 +13,7 @@ export function fichaDaFila(fichas, numero, unidade) {
   return mesmas.length === 1 && !mesmas[0].unit ? mesmas[0] : null;
 }
 
-export function criarOfertasDeVaga({ prisma, feriadoNoDia }) {
+export function criarOfertasDeVaga({ prisma, feriadoNoDia, emDia }) {
   let rodando = false;
 
   async function rodada() {
@@ -40,6 +40,8 @@ export function criarOfertasDeVaga({ prisma, feriadoNoDia }) {
             const fichas = await db.client.findMany({ where: { name: entrada.name }, select: { id: true, name: true, phone: true, status: true, unit: true, plan: true, mensalistaTipo: true, matriculaStatus: true, pin: true } });
             const client = fichaDaFila(fichas, numero, slot.unit);
             if (!client || client.status !== "ativo" || !client.pin || client.matriculaStatus === "pendente" || (client.plan === "mensalista" && tipoMensalista(client) !== "escala")) continue;
+            // Inadimplente não marca aula: a vez passa, e o lugar dela na fila fica.
+            if (!(await emDia(client.id, db))) continue;
             await bindPortalBookingScope(db, client);
             const reserva = await db.booking.findFirst({ where: { ...bookingWhere(client), slotId: slot.id, status: { not: "cancelada" } }, select: { id: true } });
             if (reserva) continue;

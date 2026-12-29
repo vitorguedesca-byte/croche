@@ -18,7 +18,7 @@ import {
   todayISO, addDays, weekStart, fmtDate, fmtDateLong, weekdayShort, money, waLink, capitalize, faixaHorario, fimDaAula, hhmm,
   bookingsActive, slotBookings, slotBookingsAll, slotCapacity, slotOccupancy, slotWaitlist, clientAttendance,
   bookingKindDe, BOOKING_KINDS, feriadoDe, feriadoBaseDe, compAtual, addComp, compLabel, competenciasDoAluno, mensalidadeDe, matriculaISO,
-  mensalidadeDaComp, precoDaComp, situacaoMensalidade, clientOfBooking, bookingBelongsToClient, ehPagamentoDeMatricula,
+  mensalidadeDaComp, precoDaComp, situacaoMensalidade, temAcrescimo, clientOfBooking, bookingBelongsToClient, ehPagamentoDeMatricula,
   clientMonthClasses, classifyClient, isNewLead, aulaAvulsaDe,
   aniversariantes, diaMesNasc, diaMesLabel, faltamLabel,
   proximaCobranca, fraseProximaCobranca, contemBusca, faturaDaComp, aulasSemPlano,
@@ -620,7 +620,7 @@ export function Marcacoes() {
                 <td data-l="Mensalidade">
                   <span className={`badge ${sit.cls}`} title={sit.inv ? `Vencimento ${fmtDate(sit.inv.dueDate)}` : ""}>{sit.label}</span>
                   {sit.estado === "atraso" && (
-                    <div className="cli-sub">{sit.inv.encargos.dias} dia(s) · com multa e juros</div>
+                    <div className="cli-sub">{sit.inv.encargos.dias} dia(s){temAcrescimo(sit.inv) ? " · com multa e juros" : ""}</div>
                   )}
                   {sit.valor > 0 && <div className="cli-sub">{money(sit.valor)}</div>}
                 </td>
@@ -1100,10 +1100,12 @@ function FinanceiroOperacao({ unit }) {
       linhas.push(
         `Está em atraso há ${e.dias} ${e.dias === 1 ? "dia" : "dias"}.`,
         "",
-        `Mensalidade: ${money(inv.amountCents / 100)}`,
-        `Multa: ${money(e.multa)}`,
-        `Juros (${e.dias} ${e.dias === 1 ? "dia" : "dias"}): ${money(e.juros)}`,
-        `*Total: ${money(e.total)}*`,
+        ...(temAcrescimo(inv) ? [
+          `Mensalidade: ${money(inv.amountCents / 100)}`,
+          `Multa: ${money(e.multa)}`,
+          `Juros (${e.dias} ${e.dias === 1 ? "dia" : "dias"}): ${money(e.juros)}`,
+          `*Total: ${money(e.total)}*`,
+        ] : [`*Valor: ${money(e.total)}*`]),
       );
     } else {
       linhas.push("", `*Valor: ${money(inv.amountCents / 100)}*`);
@@ -1246,7 +1248,7 @@ function FinanceiroOperacao({ unit }) {
         >
           <div className="l">⚠️ Em atraso</div>
           <div className="v" style={{ color: "var(--danger)" }}>{money(emAtrasoTotal)}</div>
-          <div className="cli-sub">{emAtrasoArr.length} vencida(s){emAtrasoArr.length ? " · com encargos" : ""}</div>
+          <div className="cli-sub">{emAtrasoArr.length} vencida(s){emAtrasoArr.some(temAcrescimo) ? " · com encargos" : ""}</div>
         </div>
 
         <div
@@ -1490,7 +1492,7 @@ function FinanceiroOperacao({ unit }) {
                       if (c.monthlyValue != null) return <span className="cli-sub"> (individual)</span>;
                       return null;
                     })()}
-                    {inv?.encargos?.atrasada && (
+                    {temAcrescimo(inv) && (
                       <div className="cli-sub" title={`Multa ${money(inv.encargos.multa)} + juros ${money(inv.encargos.juros)} (${inv.encargos.dias} dia(s))`}>
                         + encargos = <b style={{ color: "var(--danger)" }}>{money(inv.encargos.total)}</b>
                       </div>
@@ -1690,7 +1692,7 @@ function FinanceiroMetricas({ unit }) {
           <div className="lbl">⏳ A receber no mês</div>
           <div className="val warn">{money(totalPend)}</div>
           <div className="foot">{pend.length} mensalidade(s) · {compLabel(month)}</div>
-          {atrasadas ? <div className="cli-sub" style={{ fontSize: ".68rem" }}>{atrasadas} em atraso · com encargos</div> : null}
+          {atrasadas ? <div className="cli-sub" style={{ fontSize: ".68rem" }}>{atrasadas} em atraso{pend.some(temAcrescimo) ? " · com encargos" : ""}</div> : null}
         </div>
         <div className="card stat">
           <div className="lbl">📈 Mensalidades recebidas (total)</div>
@@ -1917,7 +1919,7 @@ function FinanceiroTotal({ go, unit }) {
           <div className="card stat click" onClick={() => go("financeiro", { tab: "operacao" })} title="Abrir a Operação do Mês">
             <div className="lbl">💳 Mensalidades em aberto</div>
             <div className="val warn">{money(aReceberMens)}</div>
-            <div className="foot">{pendMens.length} mensalidade(s) de {compLabel(comp)} · vencidas com encargos</div>
+            <div className="foot">{pendMens.length} mensalidade(s) de {compLabel(comp)}{pendMens.some(temAcrescimo) ? " · vencidas com encargos" : ""}</div>
           </div>
           <div className="card stat">
             <div className="lbl">🎟️ Matrículas aguardando pagamento</div>

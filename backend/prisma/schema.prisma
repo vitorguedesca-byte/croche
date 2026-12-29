@@ -870,7 +870,7 @@ model Settings {
   mensalidadeValor Float  @default(0)   // legado: usado só quando o aluno não tem plano 1x/2x
   vencimentoDia    Int    @default(10)  // dia de vencimento padrão (1-28)
   // ----- travas de cobrança (desligadas até a Inêz confirmar) -----
-  // true = mensalidade vencida bloqueia ganhar/usar crédito de reposição
+  // sem uso desde 29/12/2026: o atraso sempre suspende os benefícios (src/inadimplencia.js)
   travaAtraso      Boolean @default(false)
   // true = o Pix da mensalidade expira no vencimento e precisa ser reemitido
   pixExpira        Boolean @default(false)

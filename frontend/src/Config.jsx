@@ -302,7 +302,6 @@ export default function Config() {
   const [taxaMatricula, setTaxaMatricula] = useState(m.taxaMatricula ?? 20);
   const [duracao, setDuracao] = useState(m.duracaoAulaMin ?? 120);
   // Travas de cobrança — nascem desligadas, a Inêz vira a chave quando quiser
-  const [travaAtraso, setTravaAtraso] = useState(!!m.travaAtraso);
   const [pixExpira, setPixExpira] = useState(!!m.pixExpira);
   const [cobrarEncargos, setCobrarEncargos] = useState(!!m.cobrarEncargos);
   const [geracaoAuto, setGeracaoAuto] = useState(!!m.geracaoAuto);
@@ -336,7 +335,6 @@ export default function Config() {
       // `|| 0` é o certo aqui: zero DESLIGA a taxa, e é uma escolha válida
       taxaMatricula: Math.max(0, Number(taxaMatricula) || 0),
       duracaoAulaMin: Math.min(600, Math.max(15, parseInt(duracao, 10) || 120)),
-      travaAtraso,
       pixExpira,
       cobrarEncargos,
       geracaoAuto,
@@ -369,13 +367,13 @@ export default function Config() {
         {/* As travas de atraso, desligadas até você confirmar que quer cobrar assim */}
         <div style={{ marginTop: "1.1rem", borderTop: "1px solid var(--line)", paddingTop: ".9rem" }}>
           <label style={{ display: "block", marginBottom: ".6rem" }}>Cobrança em atraso</label>
-          <Chave
-            on={travaAtraso}
-            onToggle={() => setTravaAtraso(!travaAtraso)}
-            titulo="Mensalidade vencida bloqueia a reposição"
-            ligado="A aluna com mensalidade em atraso não ganha nem usa crédito de reposição. Aula liberada no atraso não vira crédito depois do pagamento."
-            desligado="A aluna repõe normalmente, mesmo com mensalidade em atraso."
-          />
+          <div className="cfg-preview" style={{ marginBottom: ".8rem" }}>
+            <b>A mensalidade vencida suspende todos os benefícios</b> já no dia seguinte ao vencimento: reposição, marcação
+            de novas aulas, aula extra, aula de presente, convite, códigos de promoção e cartão. Tudo volta com o pagamento.
+            <div className="help" style={{ marginTop: ".35rem" }}>
+              As aulas que já estão na agenda e a grade fixa continuam. Aula liberada no atraso não vira crédito depois do pagamento.
+            </div>
+          </div>
           <Chave
             on={pixExpira}
             onToggle={() => setPixExpira(!pixExpira)}

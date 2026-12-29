@@ -39,14 +39,24 @@ export function ProximaAulaInicio({ booking, duracao, dias, onAgenda, onPagar })
   </section>;
 }
 
-export function MensalidadeInicio({ invoice, atrasada, onAbrir }) {
+export function MensalidadeInicio({ invoice, onAbrir }) {
   return <button className="alunas-aviso" type="button" onClick={onAbrir}>
     <span>
-      <strong>{atrasada ? "Mensalidade em atraso" : "Mensalidade próxima do vencimento"}</strong>
+      <strong>Mensalidade próxima do vencimento</strong>
       <span>Vencimento em {fmtDate(invoice.dueDate)} · {money(invoice.encargos?.total ?? invoice.amountCents / 100)}</span>
     </span>
     <span className="alunas-seta" aria-hidden="true">›</span>
   </button>;
+}
+
+// Mensalidade vencida suspende os benefícios (backend/src/inadimplencia.js).
+export function AvisoInadimplente({ onAbrir }) {
+  return <section className="op-panel op-beneficio" role="status">
+    <h2>Benefícios suspensos</h2>
+    <p>Há mensalidade em atraso. Até o pagamento, ficam suspensos a reposição, a marcação de novas aulas, a aula extra, a aula de presente, o convite, os códigos de promoção e o cartão de benefícios.</p>
+    <p>As aulas que já estão na sua agenda continuam marcadas, e tudo volta assim que o pagamento for confirmado.</p>
+    {onAbrir && <div><button type="button" className="btn" onClick={onAbrir}>Ver mensalidade</button></div>}
+  </section>;
 }
 
 export function PerfilAluna({ cliente, portalKey, foto, urlFoto, onEditarFoto, suporteHref, onAtualizar, onDadosSalvos, onSair, onTrocarUnidade, atualizando }) {
