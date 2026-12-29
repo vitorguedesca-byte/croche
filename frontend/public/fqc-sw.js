@@ -1,6 +1,8 @@
 const appUrl = new URL(self.registration.scope);
 const portal = appUrl.pathname === "/portal";
 const icon = `/pwa/${portal ? "alunas" : "equipe"}-192.png?v=2`;
+// Símbolo da barra de status do Android: só a transparência conta, por isso é uma silhueta.
+const badge = "/pwa/notificacao-96.png";
 
 self.addEventListener("install", event => event.waitUntil(self.skipWaiting()));
 self.addEventListener("activate", event => event.waitUntil(self.clients.claim()));
@@ -20,6 +22,7 @@ self.addEventListener("push", event => {
   event.waitUntil(self.registration.showNotification(portal ? "Fios que Curam · Alunas" : "Fios que Curam · Equipe", {
     body: message.body || "Abra o app para consultar o aviso.",
     icon,
+    badge,
     tag: message.tag || undefined,
     data,
   }));
