@@ -148,3 +148,26 @@ test("com a escola fechada hoje, a matrícula para um dia aberto passa; para um 
     for (const date of [hoje, proximoDia]) await reler(date);
   }
 });
+
+test("a tela de feriados grava um dia e um período, e o oficial no meio fica de fora", async () => {
+  const { data: { token } } = await post("/api/admin/login", { username: "admin", password: "SenhaTeste123" }, { "X-Forwarded-For": "198.51.100.61" });
+  const painel = { Authorization: `Bearer ${token}` };
+  const salvar = corpo => post("/api/feriados", corpo, painel);
+  const ano = new Date().getFullYear() + 1;
+  const datas = async () => (await db.holiday.findMany({ orderBy: { date: "asc" } })).map(h => h.date);
+
+  const um = await salvar({ date: `${ano}-03-10`, nome: "Reforma" });
+  assert.equal(um.status, 200, JSON.stringify(um.data));
+  assert.equal(um.data.feriados[`${ano}-03-10`], "Reforma");
+  // Salvar o mesmo dia de novo corrige a linha, sem duplicar.
+  assert.equal((await salvar({ date: `${ano}-03-10`, nome: "Reforma da sala" })).status, 200);
+  assert.deepEqual((await db.holiday.findMany()).map(h => h.nome), ["Reforma da sala"]);
+
+  const lote = await salvar({ date: `${ano}-12-24`, fim: `${ano}-12-26`, nome: "Recesso de fim de ano", recesso: true });
+  assert.equal(lote.status, 200, JSON.stringify(lote.data));
+  assert.deepEqual(lote.data.pulados.map(p => p.date), [`${ano}-12-25`]);
+  assert.deepEqual(await datas(), [`${ano}-03-10`, `${ano}-12-24`, `${ano}-12-26`]);
+
+  for (const c of [`${ano}-03-10?`, `${ano}-12-24?fim=${ano}-12-26`]) assert.equal((await servidor.del(`/api/feriados/${c}`, {}, painel)).status, 200);
+  assert.deepEqual(await datas(), []);
+});

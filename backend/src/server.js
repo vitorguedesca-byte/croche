@@ -11592,13 +11592,15 @@ app.post("/api/feriados", wrap(async (req, res) => {
   const oficial = (d) => alvo.every((x) => feriadoDe(FERIADOS_OFICIAIS_POR_UNIDADE[x], d));
   const gravar = remove || p.dias.length === 1 ? p.dias : p.dias.filter((d) => !oficial(d));
   const pulados = p.dias.filter((d) => !gravar.includes(d)).map((d) => ({ date: d, nome: feriadoDe(FERIADOS_OFICIAIS_POR_UNIDADE[alvo[0]], d) }));
-  await prisma.$transaction(gravar.map((date) =>
-    prisma.holiday.upsert({
-      where: { date_unit: { date, unit: u.unit } },
-      update: { nome, remove, recesso },
-      create: { date, unit: u.unit, nome, remove, recesso },
-    })
-  ));
+  // Por callback: a auditoria (dataAudit.js) recusa a transação em lista, e a tela não salvava nada.
+  await prisma.$transaction(async (tx) => {
+    for (const date of gravar)
+      await tx.holiday.upsert({
+        where: { date_unit: { date, unit: u.unit } },
+        update: { nome, remove, recesso },
+        create: { date, unit: u.unit, nome, remove, recesso },
+      });
+  }, { maxWait: 5000, timeout: 15000 }); // até PERIODO_MAX_DIAS dias
   await loadFeriados();
   console.log(`[feriados] ${p.dias[0]}${p.dias.length > 1 ? ` a ${p.dias.at(-1)}` : ""} (${u.unit || "todas"}): ${remove ? "abre" : recesso ? "recesso" : "feriado"} — ${nome}.`);
   res.json({
