@@ -872,9 +872,7 @@ export function BaixarLeadModal({ client, onComplete }) {
   const [busy, setBusy] = useState(false);
 
   // Busca agendamentos associados
-  const bookings = (data?.bookings || []).filter(
-    (b) => bookingBelongsToClient(b, client) || (clientDigits && b.phone && b.phone.replace(/\D/g, "").endsWith(clientDigits.slice(-8)))
-  );
+  const bookings = (data?.bookings || []).filter((b) => bookingBelongsToClient(b, client));
   const isMensalista = client.plan === "mensalista" || client.matriculaStatus === "pendente" || (client.weeklyFreq && client.weeklyFreq > 0);
 
   const valorPadrao = isMensalista

@@ -285,10 +285,17 @@ const doPainel = (req) => !!req.admin;
    como paga sem Pix nenhum.
    A aula avulsa ficou de fora daqui de 04/09 a 07/10/2026: o site criava a
    reserva e o Pix voltava 403 — ninguém conseguia pagar a avulsa pelo site.
+   O número da reserva é sequencial, então não prova nada: quem reservou recebe
+   uma chave na criação, e é ela que abre a reserva aqui (29/12/2026).
    Devolve true quando já respondeu 403. */
+const hashDaChave = (chave) => crypto.createHash("sha256").update(chave).digest("hex");
+const donaDaReserva = (req, booking) => {
+  const chave = req.body?.chave;
+  return !!booking?.chaveHash && typeof chave === "string" && hashDaChave(chave) === booking.chaveHash;
+};
 function soMatriculaPelaPortaPublica(req, res, booking) {
   if (doPainel(req)) return false;
-  if (booking && ehReservaDeEntrada(booking) && !booking.paid) return false;
+  if (donaDaReserva(req, booking) && ehReservaDeEntrada(booking) && !booking.paid) return false;
   res.status(403).json({ error: "Essa operação é da escola. Se você já pagou, chame a gente no WhatsApp. 💚" });
   return true;
 }
@@ -2383,6 +2390,7 @@ app.get(
         valorPadrao: SETTINGS.valorPadrao,
         pixKey: SETTINGS.pixKey,
         pixName: SETTINGS.pixName,
+        valorAvulsa: SETTINGS.valorAvulsa,
         valorPlano1x: SETTINGS.valorPlano1x,
         valorPlano2x: SETTINGS.valorPlano2x,
         valorPlano3x: SETTINGS.valorPlano3x,
@@ -2522,6 +2530,8 @@ app.post(
     const criadas = [];
     const pulos = { lotada: 0, jaMarcada: 0, teto: 0, liberada: 0 };
     const painel = doPainel(req);
+    // Vai só para a tela de quem reservou; no banco fica o hash.
+    const chave = painel ? null : crypto.randomBytes(32).toString("hex");
 
     /* Fora do painel esta rota só existe para a 1ª aula (a matrícula). A aluna
        já matriculada usa exclusivamente o portal: grade inicial de 12 meses,
@@ -2740,7 +2750,8 @@ app.post(
         : ehMatricula
         ? (volta ? valorDoPlano(freqEscolhida) : valorPrimeiroPagamento(freqEscolhida))
         : isAvulso
-        ? (Number(b.value) || Number(SETTINGS.valorAvulsa) || 40)
+        // valor próprio só pelo painel: na tela pública, o corpo qualquer um monta
+        ? ((painel && Number(b.value)) || Number(SETTINGS.valorAvulsa) || 40)
         : (Number(b.value) || 0);
 
       const booking = await prisma.booking.create({
@@ -2765,6 +2776,7 @@ app.post(
           holdUntil: (!painel && statusInicial === "aguardando") || ((ehMatricula || isAvulso) && statusInicial === "aguardando")
             ? new Date(Date.now() + HOLD_MIN * 60_000)
             : null,
+          chaveHash: chave && hashDaChave(chave),
         },
       });
       criadas.push(booking);
@@ -2860,9 +2872,10 @@ app.post(
 
     // compatibilidade: sem replicação, devolve a marcação criada (como antes)
     if (!replicando) {
-      if (usoVoucher && pagamentoVoucher?.total === 0) return res.json({ ...criadas[0], pago: true, matricula: matriculaGratis });
+      const criada = chave ? { ...criadas[0], chave } : criadas[0];
+      if (usoVoucher && pagamentoVoucher?.total === 0) return res.json({ ...criada, pago: true, matricula: matriculaGratis });
       // `volta`: a tela tira a taxa da conta (a ex-aluna pode ter chegado pelo site comum)
-      return res.json(volta ? { ...criadas[0], volta: true } : criadas[0]);
+      return res.json(volta ? { ...criada, volta: true } : criada);
     }
     res.json({ created: criadas, pulos, feriados: feriadosPulados });
   })
@@ -3299,13 +3312,19 @@ app.post(
     // Chamada vinda de fora do painel admin (aluna na tela de matrícula ou portal):
     // NUNCA dar baixa cega ou manual! É obrigatório consultar a API Pix do Sicredi.
     if (!doPainel(req)) {
-      if (soMatriculaPelaPortaPublica(req, res, cur)) return;
+      const responderPaga = async (paga) => {
+        // Pix que caiu depois do prazo, com a turma já lotada: o dinheiro está
+        // guardado, mas a vaga não (ver confirmarPagamentoPorTxid).
+        if (paga.status === "cancelada")
+          return res.status(409).json({ error: "Recebemos o seu pagamento! 💚 Só que esse horário não está mais disponível. O valor está guardado: chame a gente no WhatsApp para escolher outro dia.", pago: false });
+        const c = await clientForPanelBooking(prisma, paga);
+        return res.json({ ...paga, matricula: c ? safeClient(c) : null, pago: true });
+      };
 
-      // Se já foi compensado e confirmado anteriormente:
-      if (cur.paid) {
-        const c = await clientForPanelBooking(prisma, cur);
-        return res.json({ ...cur, matricula: c ? safeClient(c) : null, pago: true });
-      }
+      /* O aviso do banco costuma chegar antes da consulta da tela: quem reservou
+         precisa saber que já está paga, senão a tela fica parada no Pix. */
+      if (cur.paid && donaDaReserva(req, cur)) return responderPaga(cur);
+      if (soMatriculaPelaPortaPublica(req, res, cur)) return;
 
       const txid = cur.txid || txidBooking(cur.id);
       if (!sicrediConfigured() || !txid) {
@@ -3329,10 +3348,14 @@ app.post(
         });
       }
 
-      const updated = await prisma.booking.findUnique({ where: { id } });
-      const c = await clientForPanelBooking(prisma, updated);
-      return res.json({ ...updated, matricula: c ? safeClient(c) : null, pago: true });
+      return responderPaga(await prisma.booking.findUnique({ where: { id } }));
     }
+
+    /* A baixa manual sempre diz como foi paga. Sem isso, não é baixa: é a tela
+       de matrícula consultando o Pix num navegador logado no painel, e até
+       29/12/2026 essa consulta confirmava a aula sem pagamento nenhum. */
+    if (!req.body?.paymentMethod)
+      return res.status(400).json({ error: "Informe a forma de pagamento para dar a baixa.", pago: false });
 
     // Baixa manual executada pelo painel administrativo (Inêz / atendente logada):
     // pagou por fora, então o QR dela fecha no banco (não pode cair um segundo Pix).

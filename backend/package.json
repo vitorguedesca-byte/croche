@@ -10,7 +10,8 @@
     "migrate": "prisma migrate dev --name init",
     "generate": "prisma generate",
     "studio": "prisma studio",
-    "test:audit": "node scripts/prepare-data-audit-test.mjs && node --test scripts/data-audit.test.mjs"
+    "test:audit": "node scripts/prepare-data-audit-test.mjs && node --test scripts/data-audit.test.mjs",
+    "test:porta": "node scripts/prepare-porta-publica-test.mjs && node --test scripts/porta-publica.test.mjs"
   },
   "dependencies": {
     "@prisma/client": "^6.19.3",

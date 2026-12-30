@@ -57,13 +57,13 @@ export function canAccess(module, level = 1) {
   return !!TOKEN && (SESSION?.role === "admin" || (SESSION?.permissions?.[module] || 0) >= level);
 }
 
-async function req(method, url, body, { raw = false, signal } = {}) {
+async function req(method, url, body, { raw = false, signal, publico = false } = {}) {
   const upload = body instanceof FormData;
   const headers = upload ? {} : { "Content-Type": "application/json" };
   const portalRequest = url.startsWith("/api/portal/");
   const studentRequest = portalRequest || url.startsWith("/api/auth/");
   const sentPortalToken = PORTAL_TOKEN;
-  if (TOKEN && !studentRequest) headers.Authorization = `Bearer ${TOKEN}`;
+  if (TOKEN && !studentRequest && !publico) headers.Authorization = `Bearer ${TOKEN}`;
   if (PORTAL_TOKEN && studentRequest) headers["X-Portal-Token"] = PORTAL_TOKEN;
   const res = await fetch(url, {
     method,
@@ -99,7 +99,7 @@ async function req(method, url, body, { raw = false, signal } = {}) {
       PORTAL_GENERATION++;
       window.dispatchEvent(new Event("fqc-portal-expired"));
     }
-    if (res.status === 401 && TOKEN && !studentRequest && !url.startsWith("/api/admin/login")) {
+    if (res.status === 401 && TOKEN && !studentRequest && !publico && !url.startsWith("/api/admin/login")) {
       setToken(null);
       window.dispatchEvent(new Event("fqc-access"));
     }
@@ -152,7 +152,6 @@ export const api = {
   deleteBooking: (id, series) => req("DELETE", `/api/bookings/${id}${series ? "?series=1" : ""}`),
   payBooking: (id, data) => req("POST", `/api/bookings/${id}/pay`, data),
   createInvoice: (id, data) => req("POST", `/api/bookings/${id}/invoice`, data),
-  cancelPendingBooking: (id) => req("POST", `/api/bookings/${id}/cancel-pending`),
 
   createClient: (data) => req("POST", "/api/clients", data),
   updateClient: (id, data) => req("PATCH", `/api/clients/${id}`, data),
@@ -302,6 +301,13 @@ export const api = {
   agendar: {
     passo: (data) => req("POST", "/api/agendar/passo", data),
     contato: (data) => req("POST", "/api/agendar/contato", data),
+    /* Sempre como visitante, mesmo num navegador logado no painel: com o login
+       junto, o servidor trataria a reserva e a consulta do Pix como operação da
+       escola. `chave` vem na criação e prova que a reserva é de quem está na tela. */
+    reservar: (data) => req("POST", "/api/bookings", data, { publico: true }),
+    gerarPix: (id, data) => req("POST", `/api/bookings/${id}/invoice`, data, { publico: true }),
+    conferirPix: (id, chave) => req("POST", `/api/bookings/${id}/pay`, { chave }, { publico: true }),
+    cancelar: (id, chave) => req("POST", `/api/bookings/${id}/cancel-pending`, { chave }, { publico: true }),
   },
 
   vouchers: {

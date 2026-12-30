@@ -364,6 +364,10 @@ model Booking {
      um booleano, deixa claro no banco quando a escola falou com a aluna — e é o
      que impede o lembrete de sair duas vezes para a mesma aula. */
   lembreteAulaAt String? @db.VarChar(10)
+  /* Reserva feita pela tela pública: hash da chave entregue a quem reservou. Só
+     com ela a porta pública paga, gera o Pix ou cancela esta reserva. null =
+     feita pela escola ou pelo WhatsApp, sem porta pública. */
+  chaveHash     String?  @db.Char(64)
   createdAt     DateTime @default(now())
 
   @@index([slotId])

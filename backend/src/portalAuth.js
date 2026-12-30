@@ -3,9 +3,9 @@ import crypto from "node:crypto";
 import bcrypt from "bcryptjs";
 import { can } from "./accessPolicy.js";
 import { bindPortalBookingScope } from "./portalBookingScope.js";
+import { criarTentativas, ipDoLimite } from "./tentativas.js";
 
 const SESSION_MS = 12 * 60 * 60 * 1000;
-const ATTEMPT_MS = 15 * 60 * 1000;
 const MAX_ENTRIES = 20000;
 const digits = value => typeof value === "string" ? value.replace(/\D/g, "") : "";
 const digest = value => crypto.createHash("sha256").update(value).digest("hex");
@@ -22,7 +22,8 @@ export function createPortalAuth({ prisma, clientByCpf, canEnter, safeClient, no
       throw e;
     }
   };
-  const sessions = new Map(), attempts = new Map(), locks = new Map();
+  const sessions = new Map(), locks = new Map();
+  const tentativas = criarTentativas({ now, fail });
   const router = express.Router();
   const cleanup = map => { for (const [key, value] of map) if (value.expiresAt <= now()) map.delete(key); };
   const room = map => { cleanup(map); if (map.size >= MAX_ENTRIES) fail(503, "Acesso temporariamente indisponível. Tente novamente em alguns minutos."); };
@@ -43,16 +44,7 @@ export function createPortalAuth({ prisma, clientByCpf, canEnter, safeClient, no
     sessions.set(digest(token), { clientId: client.id, pin: client.pin, expiresAt: now() + SESSION_MS });
     return { ok: true, portalToken: token, client: safeClient(client) };
   };
-  // Reserva a tentativa ANTES de qualquer await, inclusive bcrypt. Assim duas
-  // chamadas simultâneas não contornam o teto por conta nem por IP.
-  const reserve = (key, maximum = 5) => {
-    cleanup(attempts);
-    let entry = attempts.get(key);
-    if (!entry) { room(attempts); entry = { count: 0, expiresAt: now() + ATTEMPT_MS }; attempts.set(key, entry); }
-    if (entry.count >= maximum) fail(429, "Muitas tentativas. Aguarde 15 minutos e tente novamente.");
-    entry.count++;
-    return entry;
-  };
+  const reserve = (key, maximum = 5) => tentativas.reservar(key, maximum);
   const invalidate = id => {
     for (const [key, session] of sessions) if (session.clientId === id) sessions.delete(key);
   };
@@ -69,7 +61,7 @@ export function createPortalAuth({ prisma, clientByCpf, canEnter, safeClient, no
   };
 
   router.post("/api/auth/set-pin", route(async (req, res) => {
-    const ipAttempt = reserve(`ip:${req.ip}`, 30);
+    const ipAttempt = reserve(`ip:${ipDoLimite(req)}`, 30);
     const { cpf, pin, unit } = req.body || {};
     if (typeof pin !== "string" || !/^\d{4}$/.test(pin)) fail(400, "PIN de 4 dígitos é obrigatório.");
     const client = await clientByCpf(cpf, unit);
@@ -87,7 +79,7 @@ export function createPortalAuth({ prisma, clientByCpf, canEnter, safeClient, no
       if (!updated || updated.pin !== hash) fail(409, retry);
       eligible(updated);
       ipAttempt.count--;
-      attempts.delete(`client:${client.id}`);
+      tentativas.esquecer(`client:${client.id}`);
       evento(client.id, { tipo: "pin", titulo: "Criou o PIN e entrou no portal" });
       res.set("Cache-Control", "no-store");
       res.json(issue(updated));
@@ -95,7 +87,7 @@ export function createPortalAuth({ prisma, clientByCpf, canEnter, safeClient, no
   }));
 
   router.post("/api/auth/login", route(async (req, res) => {
-    const ipAttempt = reserve(`ip:${req.ip}`, 30);
+    const ipAttempt = reserve(`ip:${ipDoLimite(req)}`, 30);
     const { pin } = req.body || {};
     if (typeof pin !== "string" || !/^\d{4}$/.test(pin)) fail(400, "Digite os 4 números do seu PIN.");
     const client = await clientByCpf(req.body.cpf, req.body.unit);
@@ -114,7 +106,7 @@ export function createPortalAuth({ prisma, clientByCpf, canEnter, safeClient, no
     await recusar(client.id, "Tentou entrar no portal", async () => eligible(current));
     // Um login legítimo não penaliza as outras alunas no tablet da sala.
     ipAttempt.count--;
-    attempts.delete(`client:${client.id}`);
+    tentativas.esquecer(`client:${client.id}`);
     evento(client.id, { titulo: "Entrou no portal" });
     res.set("Cache-Control", "no-store");
     res.json(issue(current));
@@ -135,7 +127,7 @@ export function createPortalAuth({ prisma, clientByCpf, canEnter, safeClient, no
       await prisma.client.update({ where: { id }, data: { pin: null } });
       invalidate(id);
       evento(id, { origem: "painel", quem: req.admin.nome || req.admin.username, tipo: "pin", titulo: "PIN do portal redefinido pela escola", motivo: "Ela precisa criar um PIN novo no próximo acesso." });
-      attempts.delete(`client:${id}`);
+      tentativas.esquecer(`client:${id}`);
       res.set("Cache-Control", "no-store");
       res.json({ ok: true });
     });

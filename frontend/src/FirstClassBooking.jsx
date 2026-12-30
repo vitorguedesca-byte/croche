@@ -478,7 +478,7 @@ export default function FirstClassBooking({ onBack, fromSite }) {
     }
     setBusy(true);
     try {
-      const b = booking || await api.createBooking({
+      const b = booking || await api.agendar.reservar({
         clientName: name.trim(), phone: phone.trim(), cpf: cpf.trim(), email: email.trim(), birthday,
         unit: slot.unit, slotId: slot.id,
         extraSlotIds: isAvulso ? [] : extras.slice(0, freq - 1).map((s) => s.id),
@@ -486,7 +486,6 @@ export default function FirstClassBooking({ onBack, fromSite }) {
         aceiteTermos: meta.termosVersao,
         plan: isAvulso ? "avulso" : "mensalista",
         modalidade: isAvulso ? "avulso" : "mensal",
-        value: isAvulso ? valorAvulsa : undefined,
         weeklyFreq: isAvulso ? null : freq,
         mensalistaTipo: isAvulso ? null : tipo,
         voucher: (!volta && voucher?.codigo) || undefined,
@@ -509,7 +508,7 @@ export default function FirstClassBooking({ onBack, fromSite }) {
         return;
       }
       try {
-        const inv = await api.createInvoice(b.id, { cpf: cpf.trim(), name: name.trim(), email: email.trim() });
+        const inv = await api.agendar.gerarPix(b.id, { chave: b.chave, cpf: cpf.trim(), name: name.trim(), email: email.trim() });
         setPix({ code: inv.pixCode || null });
       } catch {
         setPix({ code: null }); // fallback: mostra a chave Pix estática
@@ -529,7 +528,7 @@ export default function FirstClassBooking({ onBack, fromSite }) {
     if (!booking?.id) return;
     if (!silencioso) setBusy(true);
     try {
-      const r = await api.payBooking(booking.id, {});
+      const r = await api.agendar.conferirPix(booking.id, booking.chave);
       if (r?.pago || r?.paid) {
         setInscricao(r?.matricula || null);
         setStep("done");
@@ -557,7 +556,7 @@ export default function FirstClassBooking({ onBack, fromSite }) {
     const t = setInterval(async () => {
       if (!vivo) return;
       try {
-        const r = await api.payBooking(booking.id, {});
+        const r = await api.agendar.conferirPix(booking.id, booking.chave);
         if (vivo && (r?.pago || r?.paid)) {
           setInscricao(r?.matricula || null);
           setStep("done");
@@ -883,7 +882,7 @@ export default function FirstClassBooking({ onBack, fromSite }) {
                   style={{ fontSize: ".92rem", color: "var(--muted)", textDecoration: "underline", cursor: "pointer", margin: 0 }}
                   onClick={async () => {
                     if (booking?.id) {
-                      try { await api.cancelPendingBooking(booking.id); } catch {}
+                      try { await api.agendar.cancelar(booking.id, booking.chave); } catch {}
                     }
                     setPix(null);
                     setBooking(null);

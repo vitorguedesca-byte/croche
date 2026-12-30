@@ -2,6 +2,7 @@ import express from "express";
 import bcrypt from "bcryptjs";
 import crypto from "node:crypto";
 import { MODULES, BUILTIN_PROFILES, permissionsFor, allowed, can, validatePermissions } from "./accessPolicy.js";
+import { criarTentativas, ipDoLimite } from "./tentativas.js";
 
 const MAX_SESSION_MS = 12 * 60 * 60 * 1000;
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
@@ -16,6 +17,7 @@ const serializeProfile = p => ({ ...p, permissions: JSON.parse(p.permissions), u
 
 export function createAccessControl({ prisma, isPublicApi, now = Date.now }) {
   const sessions = new Map();
+  const tentativas = criarTentativas({ now, fail });
   const router = express.Router();
   const route = fn => async (req, res, next) => {
     try { await fn(req, res); } catch (e) {
@@ -121,11 +123,20 @@ export function createAccessControl({ prisma, isPublicApi, now = Date.now }) {
   router.post("/api/admin/setup", setup);
   router.post("/api/admin/register", setup);
   router.post("/api/admin/login", route(async (req, res) => {
+    /* Por conta E endereço: errar de fora não tranca a conta para a escola. O
+       teto do endereço é maior porque a equipe divide a mesma internet. */
+    const ip = ipDoLimite(req);
+    const daConta = `conta:${usernameOf(req.body.username).slice(0, 60)}|${ip}`;
+    const doEndereco = tentativas.reservar(`ip:${ip}`, 30);
+    tentativas.reservar(daConta, 10);
     const updated = await transaction(async db => {
       const user = await db.adminUser.findUnique({ where: { username: usernameOf(req.body.username) }, include: { profile: true } });
       if (!user || !user.active || typeof req.body.password !== "string" || !await bcrypt.compare(req.body.password, user.pass)) fail(401, "Usuário ou senha inválidos.");
       return db.adminUser.update({ where: { id: user.id }, data: { lastLoginAt: new Date(now()) }, include: { profile: true } });
     });
+    // Acertou: não gasta o limite de quem divide a internet com ela.
+    doEndereco.count--;
+    tentativas.esquecer(daConta);
     res.json(issue(updated));
   }));
   router.get("/api/admin/me", route(async (req, res) => res.json(safeUser(req.admin))));
