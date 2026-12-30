@@ -3,52 +3,18 @@
    Rode com: npm run test:porta. Sicredi, WhatsApp e Meta ficam sem configurar. */
 import test, { after, before } from "node:test";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { fileURLToPath, pathToFileURL } from "node:url";
-import cliente from "../.qa/porta-publica-db/client/index.js";
+import { cpf, db, proximoDia, subirServidor } from "./servidor-teste.mjs";
 import { TERMOS_VERSAO } from "../src/cadastroAluna.js";
 
-const db = new cliente.PrismaClient();
-const raiz = fileURLToPath(new URL("..", import.meta.url));
-const PORT = 4870;
-const base = `http://127.0.0.1:${PORT}`;
-let servidor, log = "";
+let servidor;
+before(async () => { servidor = await subirServidor(4870); });
+after(() => servidor?.parar());
+const post = (...a) => servidor.post(...a);
 
-before(async () => {
-  const hook = pathToFileURL(fileURLToPath(new URL("servidor-teste-hook.mjs", import.meta.url))).href;
-  // Ambiente mínimo: nenhuma credencial da máquina chega ao servidor de teste.
-  servidor = spawn(process.execPath, ["--import", hook, "src/server.js"], {
-    cwd: raiz, env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, TEMP: process.env.TEMP, PORT: String(PORT), DEPO_DIR: fileURLToPath(new URL("../.qa/porta-publica-db/depoimentos", import.meta.url)) },
-  });
-  for (const saida of [servidor.stdout, servidor.stderr]) saida.on("data", d => { log += d; });
-  for (let i = 0; i < 100; i++) {
-    if (await fetch(base + "/api/health").then(r => r.ok, () => false)) return;
-    await new Promise(ok => setTimeout(ok, 200));
-  }
-  throw new Error("O servidor de teste não subiu:\n" + log.slice(-3000));
-});
-after(async () => { servidor?.kill(); await db.$disconnect(); });
-
-const post = async (caminho, corpo = {}, headers = {}) => {
-  const r = await fetch(base + caminho, { method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(corpo) });
-  return { status: r.status, data: await r.json() };
-};
-
-// CPFs fictícios com dígito verificador válido.
-function cpf(n) {
-  const d = [...String(100000000 + n)].map(Number);
-  for (const inicio of [10, 11]) {
-    const resto = (d.reduce((s, x, i) => s + x * (inicio - i), 0) * 10) % 11;
-    d.push(resto === 10 ? 0 : resto);
-  }
-  return d.join("");
-}
-const amanha = new Date(Date.now() + 36 * 3600_000).toLocaleDateString("sv-SE", { timeZone: "America/Sao_Paulo" });
 let n = 0;
 async function reservar(extra = {}) {
   n++;
-  const slot = await db.slot.create({ data: { date: amanha, time: `${String(7 + n).padStart(2, "0")}:00`, unit: "Ipatinga", prof: "Equipe", capacity: 4 } });
-  // Feriado na data deixaria a marcação de fora: abre o dia para o teste.
+  const slot = await db.slot.create({ data: { date: proximoDia, time: `${String(7 + n).padStart(2, "0")}:00`, unit: "Ipatinga", prof: "Equipe", capacity: 4 } });
   return post("/api/bookings", {
     clientName: `Aluna Teste ${"ABCDEFGHIJ"[n]}`, phone: `3199999000${n}`, cpf: cpf(n), email: "teste@example.com", birthday: "1990-01-01",
     unit: slot.unit, slotId: slot.id, firstClass: true, aceiteTermos: TERMOS_VERSAO, plan: "avulso", modalidade: "avulso", ...extra,
@@ -63,7 +29,7 @@ test("o preço da aula avulsa é o da tabela, não o que veio do navegador", asy
 });
 
 test("a tela pública recebe o preço da aula avulsa que o servidor vai cobrar", async () => {
-  const { meta } = await fetch(base + "/api/slots/available").then(r => r.json());
+  const { meta } = await servidor.get("/api/slots/available").then(r => r.data);
   assert.equal(meta.valorAvulsa, 40);
 });
 
@@ -93,8 +59,8 @@ test("a chave de uma reserva não abre a de outra pessoa", async () => {
 });
 
 test("reserva aberta pela escola ou pelo WhatsApp não tem porta pública", async () => {
-  const slot = await db.slot.create({ data: { date: amanha, time: "20:00", unit: "Ipatinga", capacity: 4 } });
-  const b = await db.booking.create({ data: { clientName: "Aluna Escola", unit: "Ipatinga", date: amanha, time: "20:00", slotId: slot.id, paymentMethod: "Aula Avulsa", status: "aguardando" } });
+  const slot = await db.slot.create({ data: { date: proximoDia, time: "20:00", unit: "Ipatinga", capacity: 4 } });
+  const b = await db.booking.create({ data: { clientName: "Aluna Escola", unit: "Ipatinga", date: proximoDia, time: "20:00", slotId: slot.id, paymentMethod: "Aula Avulsa", status: "aguardando" } });
   assert.equal((await post(`/api/bookings/${b.id}/cancel-pending`)).status, 403);
   assert.equal((await db.booking.findUnique({ where: { id: b.id } })).status, "aguardando");
 });

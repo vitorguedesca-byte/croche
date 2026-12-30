@@ -17,7 +17,7 @@ writeFileSync(path, `generator client {
 }
 datasource db {
   provider = "sqlite"
-  url = "file:./teste.db"
+  url = "file:./teste.db?connection_limit=1"
 }
 ${modelos}`);
 // O schema engine do Windows precisa do arquivo SQLite existente no primeiro push.

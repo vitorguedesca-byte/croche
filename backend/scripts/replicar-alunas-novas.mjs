@@ -1,7 +1,12 @@
 import { PrismaClient } from "@prisma/client";
 import crypto from "crypto";
-import { PGTO_PLANO } from "./src/regrasAula.js";
-import { feriadoDe, calendarioFeriados, anosDoCalendario } from "./src/feriados.js";
+import { PGTO_PLANO } from "../src/regrasAula.js";
+import { feriadoDe, calendarioFeriados, anosDoCalendario } from "../src/feriados.js";
+
+// Rodou uma vez, em 02/09/2026, e fica só como registro. Não tire esta trava:
+// rodar de novo criaria aulas para uma lista fixa de alunas, com as regras de setembro/2026.
+console.error("Este script já cumpriu o papel dele em 02/09/2026. Rodar de novo criaria aulas para uma lista fixa de alunas, com as regras de setembro/2026.");
+process.exit(1);
 
 const prisma = new PrismaClient();
 

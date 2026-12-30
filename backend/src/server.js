@@ -20,6 +20,7 @@ import { bindPortalBookingScope, bookingWhere, clientForPanelBooking, ownsPortal
 import { waWebhookJson } from "./waWebhookAuth.js";
 import { criarRegistroEventos, montarHistorico } from "./historicoAluna.js";
 import { TERMOS_VERSAO, aceiteAtual, criarCadastroAluna, ipDaVisita, registrarAceite } from "./cadastroAluna.js";
+import { umPorVez } from "./umPorVez.js";
 import cors from "cors";
 import crypto from "crypto";
 import multer from "multer";
@@ -992,33 +993,51 @@ async function varrerCreditosRessuscitados({ corrigir = false } = {}) {
      o valor da aula — nada de aula extra de graça pela porta do portal.
    • Painel  → sem passe. É a cortesia que a Inêz combina no WhatsApp: entra
      confirmada, com valor 0, sem cobrança. */
-async function marcarAulaExtra(client, slotId, { forcar = false, passe = false } = {}) {
+async function marcarAulaExtra(client, slotId, opcoes = {}) {
+  for (let tentativa = 0; ; tentativa++) {
+    try {
+      return await prisma.$transaction(db => consumirAulaExtra(db, client, slotId, opcoes));
+    } catch (e) {
+      if (e.code !== "P2034") throw e;
+      if (tentativa >= 2)
+        throw Object.assign(new Error("A agenda foi atualizada. Confira os horários e tente novamente."), { code: 409 });
+    }
+  }
+}
+
+async function consumirAulaExtra(db, client, slotId, { forcar = false, passe = false }) {
   if (client.status === "cancelado")
     throw Object.assign(new Error("Inscrição cancelada. Chame a gente no WhatsApp."), { code: 403 });
   const t = todayISO();
 
   let pass = null;
   if (passe) {
-    await exigirEmDia(client.id); // o passe pago não vence: espera a regularização
-    pass = await passeExtraDisponivel(client.id);
+    await exigirEmDia(client.id, db); // o passe pago não vence: espera a regularização
+    pass = await passeExtraDisponivel(client.id, db);
     if (!pass)
       throw Object.assign(new Error("Você não tem aula extra paga para marcar. Compre uma no seu portal."), { code: 409 });
   }
 
-  const slot = await prisma.slot.findUnique({ where: { id: Number(slotId) } });
+  const slot = await db.slot.findUnique({ where: { id: Number(slotId) } });
   if (!slot) throw Object.assign(new Error("Horário não encontrado."), { code: 404 });
   if (slot.date < t) throw Object.assign(new Error("Escolha uma aula futura."), { code: 400 });
   // A janela da escala e o teto semanal não se aplicam: a aula extra é
   // justamente uma aula fora do plano, comprada à parte.
-  await exigirRegras(client, slot, { forcar, ignorarJanela: true, ignorarTeto: true });
-  const dup = await prisma.booking.findFirst({
+  await exigirRegras(client, slot, { forcar, ignorarJanela: true, ignorarTeto: true, db });
+  const dup = await db.booking.findFirst({
     where: { slotId: slot.id, ...bookingWhere(client), status: { not: "cancelada" } },
   });
   if (dup) throw Object.assign(new Error("Você já tem essa aula marcada."), { code: 400 });
-  if ((await occupancy(slot.id)) >= (slot.capacity || 1))
+  if ((await occupancy(slot.id, db)) >= (slot.capacity || 1))
     throw Object.assign(new Error("Turma lotada."), { code: 409 });
 
-  const booking = await prisma.booking.create({
+  // Gasta o passe ANTES de criar a aula: dois cliques juntos não viram duas.
+  if (pass) {
+    const gasto = await db.extraPass.updateMany({ where: { id: pass.id, status: "pago" }, data: { status: "usado", usedAt: t } });
+    if (!gasto.count) throw Object.assign(new Error("Esta aula extra acabou de ser usada. Atualize a tela. 💚"), { code: 409 });
+  }
+
+  const booking = await db.booking.create({
     data: {
       clientId: client.id, clientName: client.name, phone: client.phone || "", unit: slot.unit,
       date: slot.date, time: slot.time, prof: slot.prof || profFor(slot.unit),
@@ -1030,12 +1049,7 @@ async function marcarAulaExtra(client, slotId, { forcar = false, passe = false }
       seriesId: null,
     },
   });
-  if (pass) {
-    await prisma.extraPass.update({
-      where: { id: pass.id },
-      data: { status: "usado", usedBookingId: booking.id, usedAt: t },
-    });
-  }
+  if (pass) await db.extraPass.update({ where: { id: pass.id }, data: { usedBookingId: booking.id } });
   return booking;
 }
 
@@ -1048,8 +1062,8 @@ async function marcarAulaExtra(client, slotId, { forcar = false, passe = false }
    compra, e liberarAula() repete o aviso se ela cancelar a aula depois. */
 
 // Passe já pago e ainda não usado — o mais antigo primeiro.
-const passeExtraDisponivel = (clientId) =>
-  prisma.extraPass.findFirst({ where: { clientId, status: "pago" }, orderBy: { createdAt: "asc" } });
+const passeExtraDisponivel = (clientId, db = prisma) =>
+  db.extraPass.findFirst({ where: { clientId, status: "pago" }, orderBy: { createdAt: "asc" } });
 
 // Cobrança pendente ainda esperando o Pix cair
 const passeExtraPendente = (clientId) =>
@@ -2988,7 +3002,17 @@ app.delete(
    já quitado e a próxima mensalidade caindo no mês seguinte. Sem plano escolhido,
    o fluxo antigo segue valendo — ela decide depois da aula, pelo portal ou com
    a Inêz. */
-async function registrarMatriculaPaga(booking) {
+/* O aviso do banco, a consulta da tela e a varredura do painel chegam juntos ao
+   mesmo pagamento: um por vez em cada ficha. Quem vem depois relê a ficha, já
+   matriculada, e não faz nada. */
+async function umaEntradaPorVez(booking, fn) {
+  const c = await clientForPanelBooking(prisma, booking);
+  return c ? umPorVez(`entrada:${c.id}`, () => fn(booking)) : null;
+}
+const registrarMatriculaPaga = (booking) => umaEntradaPorVez(booking, registrarMatriculaPagaUmaVez);
+const registrarAulaAvulsaPaga = (booking) => umaEntradaPorVez(booking, registrarAulaAvulsaPagaUmaVez);
+
+async function registrarMatriculaPagaUmaVez(booking) {
   if (!ehPagamentoDeMatricula(booking.paymentMethod)) return null;
   const c = await clientForPanelBooking(prisma, booking);
   if (!c) return null;
@@ -3112,7 +3136,7 @@ async function registrarMatriculaPaga(booking) {
 }
 
 /* Confirmação e ativação de aluna em Aula Avulsa paga via Pix ou manual */
-async function registrarAulaAvulsaPaga(booking) {
+async function registrarAulaAvulsaPagaUmaVez(booking) {
   const c = await clientForPanelBooking(prisma, booking);
   if (!c) return null;
 
@@ -3453,7 +3477,7 @@ app.post(
       where: { ...(client ? bookingWhere(client) : { id }), paymentMethod: booking.paymentMethod, status: "aguardando", paid: false },
     });
     await prisma.booking.updateMany({
-      where: { id: { in: soltas.map((b) => b.id) } },
+      where: { id: { in: soltas.map((b) => b.id) }, status: "aguardando", paid: false },
       data: { status: "cancelada", holdUntil: null, absenceReason: "A aluna voltou para alterar dados ou aplicar cupom" },
     });
     // Ela vai gerar outro Pix com os dados novos: o de antes fecha no banco.
@@ -3554,10 +3578,11 @@ async function confirmarPagamentoPorTxid(txid) {
       if (!slot || semVaga(slot, occ)) {
         // turma fechada pela escola entra aqui como a lotada: a aula não volta
         const fechada = turmaFechada(slot);
-        await prisma.booking.update({
-          where: { id: booking.id },
+        const { count } = await prisma.booking.updateMany({
+          where: { id: booking.id, paid: false },
           data: { paid: true, paymentDate: todayISO(), holdUntil: null },
         });
+        if (!count) return true; // outra consulta acabou de confirmar
         console.warn(`[sicredi] reserva ${booking.id} paga fora do prazo e a turma já ${fechada ? "foi fechada pela escola" : "lotou"} — remarcar com ${booking.clientName}.`);
         // Antes só ia para o log: a Inêz dependia de a aluna chamar.
         await registrarPixSemDestino(txid, cob, {
@@ -3572,14 +3597,16 @@ async function confirmarPagamentoPorTxid(txid) {
       }
     }
     const isMatricula = ehPagamentoDeMatricula(booking.paymentMethod);
-    await prisma.booking.update({
-      where: { id: booking.id },
+    const { count } = await prisma.booking.updateMany({
+      where: { id: booking.id, paid: false },
       data: {
         paid: true, status: "confirmada", paymentDate: todayISO(),
         holdUntil: null,
         paymentMethod: isMatricula ? booking.paymentMethod : (booking.paymentMethod || "Pix"),
       },
     });
+    // Outra consulta acabou de confirmar: está paga, e o resto é com ela.
+    if (!count) return true;
     if (isMatricula) {
       await registrarMatriculaPaga({ ...booking, paymentDate: todayISO() });
     } else {
@@ -3612,7 +3639,12 @@ async function confirmarPagamentoPorTxid(txid) {
      isto só acontece se ela pagou no mesmo instante. O dinheiro entrou — a
      aula volta a valer, como a reserva paga fora do prazo. */
   if (pass && (pass.status === "pendente" || pass.status === "cancelado")) {
-    await prisma.extraPass.update({ where: { id: pass.id }, data: { status: "pago", paidAt: todayISO() } });
+    // Com a condição, uma segunda confirmação não devolve um passe já usado.
+    const { count } = await prisma.extraPass.updateMany({
+      where: { id: pass.id, status: { in: ["pendente", "cancelado"] } },
+      data: { status: "pago", paidAt: todayISO() },
+    });
+    if (!count) return true;
     console.log(`[sicredi] aula extra confirmada — passe ${pass.id}`);
     const dona = await prisma.client.findUnique({ where: { id: pass.clientId } });
     await avisarPagamento(dona, textoAulaExtraPaga({
@@ -3902,7 +3934,9 @@ async function emitirCobrancaMensalidade({ client, comp, valorCents, expiraEm, s
 }
 
 // Gera (ou reaproveita) o boleto da mensalidade de um aluno para uma competência
-async function gerarMensalidade(clientId, competencia) {
+const gerarMensalidade = (clientId, competencia) =>
+  umPorVez(`mensalidade:${clientId}`, () => gerarMensalidadeUmaVez(clientId, competencia));
+async function gerarMensalidadeUmaVez(clientId, competencia) {
   const client = await prisma.client.findUnique({ where: { id: clientId } });
   if (!client) throw Object.assign(new Error("Aluno não encontrado"), { code: 404 });
   if (client.plan !== "mensalista") throw Object.assign(new Error("Aluno não é mensalista"), { code: 400 });
@@ -6922,8 +6956,9 @@ app.post("/api/portal/:key/extra/cancelar", wrap(async (req, res) => {
   if (!client) return res.status(404).json({ error: "Aluno não encontrado." });
   const pendente = await passeExtraPendente(client.id);
   if (pendente) {
-    await prisma.extraPass.update({ where: { id: pendente.id }, data: { status: "cancelado" } });
-    await fecharCobrancas([pendente.txid], "aula extra cancelada pela aluna");
+    // Pago neste instante? Então não cancela: a aula é dela.
+    const { count } = await prisma.extraPass.updateMany({ where: { id: pendente.id, status: "pendente" }, data: { status: "cancelado" } });
+    if (count) await fecharCobrancas([pendente.txid], "aula extra cancelada pela aluna");
   }
   res.json({ ok: true });
 }));
@@ -7112,6 +7147,7 @@ app.post("/api/portal/:key/book", wrap(async (req, res) => {
       // Pelo portal a aula extra exige o passe pago — quem marca de cortesia é a Inêz.
       return res.json(await marcarAulaExtra(client, req.body.slotId, { passe: true }));
     } catch (e) {
+      if (!Number.isInteger(e.code)) throw e;
       return res.status(e.code || 500).json({ error: e.message });
     }
   }
@@ -8021,7 +8057,7 @@ app.post("/api/clients/:id/extra-book", wrap(async (req, res) => {
   const client = await prisma.client.findUnique({ where: { id: Number(req.params.id) } });
   if (!client) return res.status(404).json({ error: "Aluno não encontrado." });
   try { res.json(await marcarAulaExtra(client, req.body?.slotId, { forcar: !!req.body?.forcar })); }
-  catch (e) { res.status(e.code || 500).json({ error: e.message, codigo: e.codigo }); }
+  catch (e) { if (!Number.isInteger(e.code)) throw e; res.status(e.code || 500).json({ error: e.message, codigo: e.codigo }); }
 }));
 
 /* ---------- AULA DE PRESENTE (painel) ----------
@@ -9498,10 +9534,11 @@ async function createWaBooking(client, slot, { weeklyFreq, extraSlotIds = [], pa
 /* Libera a vaga de uma reserva cujo prazo estourou. Não é cancelamento de aula:
    é a reserva que nunca chegou a existir de verdade, porque não foi paga. */
 async function expirarReservaWa(booking) {
-  await prisma.booking.update({
-    where: { id: booking.id },
+  const { count } = await prisma.booking.updateMany({
+    where: { id: booking.id, status: "aguardando", paid: false },
     data: { status: "cancelada", holdUntil: null, absenceReason: "Reserva não paga no prazo — vaga liberada" },
   });
+  if (!count) return; // paga ou cancelada enquanto a rodada corria
   const cli = await clientForPanelBooking(prisma, booking);
   // Os horários adicionais vencem junto com a reserva da mesma ficha.
   if (cli) await prisma.booking.updateMany({

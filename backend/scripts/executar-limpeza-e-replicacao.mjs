@@ -1,7 +1,12 @@
 import { PrismaClient } from "@prisma/client";
 import crypto from "crypto";
-import { tipoMensalista, podeReplicarMensalista, PGTO_PLANO, PGTO_EXTRA, PGTO_REPOSICAO, SEMANAS_PADRAO } from "./src/regrasAula.js";
-import { feriadoDe, calendarioFeriados, anosDoCalendario } from "./src/feriados.js";
+import { tipoMensalista, podeReplicarMensalista, PGTO_PLANO, PGTO_EXTRA, PGTO_REPOSICAO, SEMANAS_PADRAO } from "../src/regrasAula.js";
+import { feriadoDe, calendarioFeriados, anosDoCalendario } from "../src/feriados.js";
+
+// Rodou uma vez, em 02/09/2026, e fica só como registro. Não tire esta trava:
+// rodar de novo apagaria TODAS as reservas e turmas a partir de 07/09/2026.
+console.error("Este script já cumpriu o papel dele em 02/09/2026. Rodar de novo apagaria TODAS as reservas e turmas a partir de 07/09/2026.");
+process.exit(1);
 
 const prisma = new PrismaClient();
 

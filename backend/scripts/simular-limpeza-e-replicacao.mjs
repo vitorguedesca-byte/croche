@@ -1,6 +1,6 @@
 import { PrismaClient } from "@prisma/client";
-import { tipoMensalista, podeReplicarMensalista, PGTO_PLANO, PGTO_EXTRA, PGTO_REPOSICAO, SEMANAS_PADRAO } from "./src/regrasAula.js";
-import { feriadoDe, calendarioFeriados, anosDoCalendario } from "./src/feriados.js";
+import { tipoMensalista, podeReplicarMensalista, PGTO_PLANO, PGTO_EXTRA, PGTO_REPOSICAO, SEMANAS_PADRAO } from "../src/regrasAula.js";
+import { feriadoDe, calendarioFeriados, anosDoCalendario } from "../src/feriados.js";
 
 const prisma = new PrismaClient();
 

@@ -23,6 +23,15 @@ registerHooks({
         return { count };
       };
       export class PrismaClient { constructor() { return new cliente.PrismaClient().$extends({ query: { $allModels: { createMany: semSkip } } }); } }` };
+    // Sicredi de mentira: toda cobrança já está paga, e cada consulta demora um pouco.
+    if (process.env.TESTE_BANCO && url.endsWith("/src/sicredi.js")) return { format: "module", shortCircuit: true, source: `
+      const demora = v => new Promise(ok => setTimeout(() => ok(v), 60));
+      export const sicrediConfigured = () => true, sicrediMissing = () => [], pixKey = () => "teste";
+      export const createCharge = ({ txid }) => demora({ txid, pixCopiaECola: "PIX-" + txid });
+      export const getCharge = txid => demora({ txid, status: "CONCLUIDA" });
+      export const cancelCharge = () => demora({});
+      export const isPaidStatus = s => s === "CONCLUIDA", extractPix = cob => cob?.pixCopiaECola || null;
+      export async function* listarPixRecebidos() {}` };
     const r = next(url, context);
     if (url.endsWith("/src/undo.js")) return { ...r, source: String(r.source).replace('"../data"', '"../.qa/porta-publica-db/data"') };
     return r;
