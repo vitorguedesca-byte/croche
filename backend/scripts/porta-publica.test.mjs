@@ -16,7 +16,7 @@ async function reservar(extra = {}) {
   n++;
   const slot = await db.slot.create({ data: { date: proximoDia, time: `${String(7 + n).padStart(2, "0")}:00`, unit: "Ipatinga", prof: "Equipe", capacity: 4 } });
   return post("/api/bookings", {
-    clientName: `Aluna Teste ${"ABCDEFGHIJ"[n]}`, phone: `3199999000${n}`, cpf: cpf(n), email: "teste@example.com", birthday: "1990-01-01",
+    clientName: `Aluna Teste ${"ABCDEFGHIJKLMNOP"[n]}`, phone: `3199999000${n}`, cpf: cpf(n), email: "teste@example.com", birthday: "1990-01-01",
     unit: slot.unit, slotId: slot.id, firstClass: true, aceiteTermos: TERMOS_VERSAO, plan: "avulso", modalidade: "avulso", ...extra,
   });
 }
@@ -117,4 +117,34 @@ test("pagamento que caiu com a turma já lotada não vira vaga garantida na tela
   assert.equal(r.status, 409);
   assert.notEqual(r.data.pago, true);
   assert.match(r.data.error, /recebemos o seu pagamento/i);
+});
+
+test("com a escola fechada hoje, a matrícula para um dia aberto passa; para um dia fechado, não", async () => {
+  const { data: { token } } = await post("/api/admin/login", { username: "admin", password: "SenhaTeste123" }, { "X-Forwarded-For": "198.51.100.61" });
+  const painel = { Authorization: `Bearer ${token}` };
+  const hoje = new Date().toLocaleDateString("sv-SE", { timeZone: "America/Sao_Paulo" });
+  // Grava direto no banco; tirar uma data qualquer da lista faz o servidor reler o calendário.
+  const reler = date => servidor.del(`/api/feriados/${date}`, {}, painel).then(r => assert.equal(r.status, 200, JSON.stringify(r.data)));
+  const recesso = async date => {
+    await db.holiday.create({ data: { date, nome: "Recesso de teste", recesso: true } });
+    await reler("2000-01-01");
+  };
+  await recesso(hoje);
+  try {
+    // A tela manda só o slotId, sem a data: quem diz o dia é o horário escolhido.
+    const plano = { plan: "mensalista", modalidade: "mensal", weeklyFreq: 1, mensalistaTipo: "escala" };
+    const r = await reservar(plano);
+    assert.equal(r.status, 200, JSON.stringify(r.data));
+    assert.equal(r.data.date, proximoDia);
+
+    await recesso(proximoDia);
+    // Nem inventando outra data no pedido se entra num dia fechado.
+    for (const extra of [{}, { date: "2027-03-10" }, { dates: ["2027-03-10"] }]) {
+      const recusa = await reservar({ ...plano, ...extra });
+      assert.equal(recusa.status, 409, JSON.stringify(recusa.data));
+      assert.equal(recusa.data.date, proximoDia);
+    }
+  } finally {
+    for (const date of [hoje, proximoDia]) await reler(date);
+  }
 });

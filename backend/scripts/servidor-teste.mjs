@@ -28,7 +28,7 @@ export async function subirServidor(porta, { banco = false } = {}) {
     return { status: r.status, data: await r.json() };
   };
   for (let i = 0; i < 100; i++) {
-    if (await fetch(base + "/api/health").then(r => r.ok, () => false)) return { get: chamar("GET"), post: chamar("POST"), parar, log: () => log };
+    if (await fetch(base + "/api/health").then(r => r.ok, () => false)) return { get: chamar("GET"), post: chamar("POST"), del: chamar("DELETE"), parar, log: () => log };
     await new Promise(ok => setTimeout(ok, 200));
   }
   await parar();

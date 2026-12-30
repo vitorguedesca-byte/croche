@@ -2536,10 +2536,17 @@ app.post(
     const time = b.time || "09:00";
     // `dates` (opcional) replica a mesma marcação em várias datas. Sem ele,
     // continua sendo uma marcação única — comportamento de antes.
-    const datas = Array.isArray(b.dates) && b.dates.length
+    let datas = Array.isArray(b.dates) && b.dates.length
       ? [...new Set(b.dates)].sort()
       : [b.date || todayISO()];
     const replicando = datas.length > 1;
+    /* Com horário escolhido, o dia é o DELE. A tela de matrícula manda só o
+       slotId: sem isto a conta de feriado caía em hoje, e com a escola fechada
+       hoje nenhuma matrícula passava, fosse qual fosse o dia (30/12/2026). */
+    if (b.slotId && !replicando) {
+      const escolhido = await prisma.slot.findUnique({ where: { id: Number(b.slotId) }, select: { date: true } });
+      if (escolhido) datas = [escolhido.date];
+    }
 
     const criadas = [];
     const pulos = { lotada: 0, jaMarcada: 0, teto: 0, liberada: 0 };
