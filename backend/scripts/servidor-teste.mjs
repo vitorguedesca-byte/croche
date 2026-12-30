@@ -7,9 +7,12 @@ import { anosDoCalendario, calendarioFeriados, feriadoDe } from "../src/feriados
 
 export const db = new cliente.PrismaClient();
 
+export const SEGREDO_WA = "segredo-de-teste";
+
 /* `banco`: liga o Sicredi de mentira (servidor-teste-hook.mjs), em que toda
-   cobrança está paga. Nenhum teste fala com o banco de verdade. */
-export async function subirServidor(porta, { banco = false } = {}) {
+   cobrança está paga. `whats`: liga o robô com o envio de mentira. Nenhum teste
+   fala com o banco nem com a Meta de verdade. */
+export async function subirServidor(porta, { banco = false, whats = false } = {}) {
   const base = `http://127.0.0.1:${porta}`;
   let log = "";
   // Ambiente mínimo: nenhuma credencial da máquina chega ao servidor de teste.
@@ -19,6 +22,7 @@ export async function subirServidor(porta, { banco = false } = {}) {
       PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, TEMP: process.env.TEMP, PORT: String(porta),
       DEPO_DIR: fileURLToPath(new URL("../.qa/porta-publica-db/depoimentos", import.meta.url)),
       ...(banco ? { TESTE_BANCO: "1" } : {}),
+      ...(whats ? { WA_TOKEN: "teste", WA_PHONE_ID: "1", WA_APP_SECRET: SEGREDO_WA } : {}),
     },
   });
   for (const saida of [servidor.stdout, servidor.stderr]) saida.on("data", d => { log += d; });

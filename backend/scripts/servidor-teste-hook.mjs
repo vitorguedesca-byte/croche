@@ -33,6 +33,10 @@ registerHooks({
       export const isPaidStatus = s => s === "CONCLUIDA", extractPix = cob => cob?.pixCopiaECola || null;
       export async function* listarPixRecebidos() {}` };
     const r = next(url, context);
+    // WhatsApp de mentira: nada sai para a Meta; o que o robô mandaria vai para o log.
+    if (process.env.WA_TOKEN && url.endsWith("/src/wa.js")) return { ...r, source: String(r.source).replace("function graph(",
+      `const graph = async (_m, _p, corpo) => { console.log("[wa teste] " + JSON.stringify(corpo)); return { messages: [{ id: "teste-" + Math.random() }] }; };
+function graphDaMeta(`) };
     if (url.endsWith("/src/undo.js")) return { ...r, source: String(r.source).replace('"../data"', '"../.qa/porta-publica-db/data"') };
     return r;
   },

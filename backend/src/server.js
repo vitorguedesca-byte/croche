@@ -3016,8 +3016,31 @@ async function umaEntradaPorVez(booking, fn) {
   const c = await clientForPanelBooking(prisma, booking);
   return c ? umPorVez(`entrada:${c.id}`, () => fn(booking)) : null;
 }
-const registrarMatriculaPaga = (booking) => umaEntradaPorVez(booking, registrarMatriculaPagaUmaVez);
-const registrarAulaAvulsaPaga = (booking) => umaEntradaPorVez(booking, registrarAulaAvulsaPagaUmaVez);
+const eAvisar = (registrar) => async (booking) => {
+  const r = await registrar(booking);
+  await avisarAulaEmDiaFechado(booking).catch((e) => console.warn(`[dia fechado] reserva ${booking.id}: ${e.message}`));
+  return r;
+};
+const registrarMatriculaPaga = (booking) => umaEntradaPorVez(booking, eAvisar(registrarMatriculaPagaUmaVez));
+const registrarAulaAvulsaPaga = (booking) => umaEntradaPorVez(booking, eAvisar(registrarAulaAvulsaPagaUmaVez));
+
+/* O dia da aula paga fechou (feriado, recesso) depois da reserva: a entrada
+   vale, mas alguém precisa remarcar. Uma linha por aula na ficha. */
+async function avisarAulaEmDiaFechado(booking) {
+  const c = await clientForPanelBooking(prisma, booking);
+  if (!c) return;
+  const aulas = await prisma.booking.findMany({
+    where: { ...bookingWhere(c), date: { gte: todayISO() }, status: { not: "cancelada" }, paid: true },
+    orderBy: [{ date: "asc" }, { time: "asc" }],
+  });
+  for (const b of aulas) {
+    const nome = feriadoNoDia(b.date, b.unit);
+    if (!nome) continue;
+    const linha = `⚠️ Aula paga de ${fmtDiaBR(b.date)} às ${hhmm(b.time)} (${b.unit}): a escola não abre nesse dia (${nome}). Remarcar com ela.`;
+    const { notes } = await prisma.client.findUnique({ where: { id: c.id }, select: { notes: true } });
+    if (!(notes || "").includes(linha)) await anotarNaFicha(c.id, linha);
+  }
+}
 
 async function registrarMatriculaPagaUmaVez(booking) {
   if (!ehPagamentoDeMatricula(booking.paymentMethod)) return null;
@@ -7514,7 +7537,10 @@ async function converterEmMensalista(client, { weeklyFreq, slotId, slotIds, bill
   }
   for (const slot of slotsBase) {
     if (slot.date < todayISO()) throw Object.assign(new Error("Escolha somente aulas futuras."), { code: 400 });
-    if (feriadoNoDia(slot.date, slot.unit)) throw Object.assign(new Error(recusaFeriado(feriadoNoDia(slot.date, slot.unit), slot.date)), { code: 409 });
+    /* Já pagou: o dia pode ter virado feriado ou recesso entre a reserva e o
+       Pix. A grade pula só esse dia; recusar aqui deixava a aluna paga e sem
+       plano. A equipe é avisada em avisarAulaEmDiaFechado. */
+    if (!mensalidadePaga && feriadoNoDia(slot.date, slot.unit)) throw Object.assign(new Error(recusaFeriado(feriadoNoDia(slot.date, slot.unit), slot.date)), { code: 409 });
     if (turmaFechada(slot)) throw Object.assign(new Error(`A turma de ${fmtDiaBR(slot.date)} às ${hhmm(slot.time)} foi fechada pela escola. Escolha outro horário.`), { code: 409 });
     if ((await occupancy(slot.id)) >= (slot.capacity || 1)) {
       const sit = await situacaoNaTurma(slot.id, client);

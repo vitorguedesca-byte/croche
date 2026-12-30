@@ -11,7 +11,7 @@
     "generate": "prisma generate",
     "studio": "prisma studio",
     "test:audit": "node scripts/prepare-data-audit-test.mjs && node --test scripts/data-audit.test.mjs",
-    "test:porta": "node scripts/prepare-porta-publica-test.mjs && node --test --test-concurrency=1 scripts/porta-publica.test.mjs scripts/simultaneas.test.mjs"
+    "test:porta": "node scripts/prepare-porta-publica-test.mjs && node --test --test-concurrency=1 scripts/porta-publica.test.mjs scripts/recesso.test.mjs scripts/simultaneas.test.mjs"
   },
   "dependencies": {
     "@prisma/client": "^6.19.3",
